@@ -79,7 +79,7 @@ class Settings:
 
     @property
     def apps_issuer(self) -> str:
-        """Issuer of Descope Inbound App (agent) tokens."""
+        """Issuer of Descope agentic client (agent) tokens."""
         return f"{self.descope_base_url}/v1/apps/{self.project_id}"
 
     @property
@@ -95,7 +95,7 @@ class Settings:
     def accepted_issuers(self) -> tuple[str, ...]:
         if self.token_issuers:
             return self.token_issuers
-        # Resource issuer, Inbound App tokens, project session tokens (new and legacy formats).
+        # Resource issuer, agentic client tokens, project session tokens (new and legacy formats).
         return (
             *((self.auth_issuer,) if self.auth_issuer else ()),
             self.apps_issuer,

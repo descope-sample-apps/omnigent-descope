@@ -1,6 +1,6 @@
 """Descope Connections gateway: an MCP server for Omnigent agents.
 
-* Agents authenticate with a Descope-issued JWT (Inbound App access token or
+* Agents authenticate with a Descope-issued JWT (agentic client access token or
   session token). The `sub` claim is the Descope user the agent acts for.
 * Third-party OAuth tokens live in Descope Outbound Apps ("Connections").
   The gateway fetches them server-side per call and injects them into the

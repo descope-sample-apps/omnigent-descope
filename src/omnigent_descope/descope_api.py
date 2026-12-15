@@ -175,16 +175,16 @@ class DescopeClient:
         """Replaces the whole resource; `resource` must carry `id` and the loaded `version`."""
         return (await self._request("POST", "/v1/mgmt/resource/update", json=resource)).get("resource") or {}
 
-    # ---- Inbound Apps (OAuth clients such as the Omnigent server)
-    async def list_inbound_apps(self) -> list[dict]:
+    # ---- Agentic clients (OAuth clients such as the Omnigent server)
+    async def list_agentic_clients(self) -> list[dict]:
         data = await self._request("GET", "/v1/mgmt/thirdparty/apps/load")
         return list(data.get("apps") or [])
 
-    async def create_inbound_app(self, app: dict) -> dict:
+    async def create_agentic_client(self, app: dict) -> dict:
         """Returns {"id": ..., "cleartext": <client secret>}."""
         return await self._request("POST", "/v1/mgmt/thirdparty/app/create", json=app)
 
-    async def load_inbound_app(self, app_id: str) -> dict:
+    async def load_agentic_client(self, app_id: str) -> dict:
         data = await self._request("GET", "/v1/mgmt/thirdparty/app/load", params={"id": app_id})
         return data.get("app") or data
 

@@ -6,7 +6,7 @@ For every entry under `resources:` in the connections file this:
    `uris` is the MCP server URL, with one `connectionsScopes` entry per linked
    connection (`connections:<name>` -> `<outboundAppId>:<scope>` values).
 2. Emits an Omnigent `OMNIGENT_MCP_REGISTRY` service using `auth: oauth` against
-   the Descope Inbound App authorization server, with `resource` set to the MCP
+   the Descope agentic client authorization server, with `resource` set to the MCP
    URL so Descope issues tokens whose `aud` is that server.
 
 Omnigent then holds each user's Descope token (encrypted, per workspace/user) and
@@ -52,13 +52,13 @@ class ResourceSpec:
 @dataclass(frozen=True)
 class OmnigentSettings:
     public_url: str
-    client_id: str = ""  # empty / "<...>" -> provision finds or creates the Inbound App
+    client_id: str = ""  # empty / "<...>" -> provision finds or creates the agentic client
     client_secret_env: str | None = None
     scopes: tuple[str, ...] = ("openid", "offline_access")
-    inbound_app_name: str = "Omnigent"
+    client_name: str = "Omnigent"
     login_page_url: str | None = None
     secret_file: str = ".omnigent-descope/omnigent-client-secret"
-    # "project": sign in against the project-level Inbound App authorization server
+    # "project": sign in against the project-level agentic client authorization server
     # (https://api.descope.com/v1/apps/<project>). "resource": use each Resource's own
     # issuer (/v1/apps/agentic/<project>/<resourceId>), which needs that feature enabled.
     issuer: str = "project"
@@ -97,7 +97,7 @@ def load_plan(path: str | Path) -> Plan:
         client_id=str(om.get("client_id") or ""),
         client_secret_env=om.get("client_secret_env"),
         scopes=tuple(om.get("scopes") or ("openid", "offline_access")),
-        inbound_app_name=str(om.get("inbound_app_name") or "Omnigent"),
+        client_name=str(om.get("client_name") or om.get("inbound_app_name") or "Omnigent"),
         login_page_url=om.get("login_page_url"),
         secret_file=str(om.get("secret_file") or ".omnigent-descope/omnigent-client-secret"),
         issuer=str(om.get("issuer") or "project"),
@@ -202,10 +202,10 @@ def callback_urls(plan: Plan) -> list[str]:
     return [f"{base}/auth/callback", *(f"{base}/v1/connections/mcp-{r.id}/callback" for r in plan.resources)]
 
 
-def inbound_app_body(plan: Plan, project_id: str, auth_base: str) -> dict:
+def agentic_client_body(plan: Plan, project_id: str, auth_base: str) -> dict:
     om = plan.omnigent
     return {
-        "name": om.inbound_app_name,
+        "name": om.client_name,
         "description": "Omnigent server: SSO login and MCP registry OAuth client",
         "loginPageUrl": om.login_page_url or f"{auth_base}/login/{project_id}?flow=inbound-apps-user-consent",
         "approvedCallbackUrls": callback_urls(plan),
@@ -220,29 +220,29 @@ def _write_secret(path: str, secret: str) -> None:
         f.write(secret + "\n")
 
 
-async def ensure_inbound_app(plan: Plan, client: DescopeClient, project_id: str, auth_base: str, apply: bool) -> None:
-    """Find or create the Inbound App Omnigent uses as its OAuth client; fills plan.omnigent.client_id."""
+async def ensure_agentic_client(plan: Plan, client: DescopeClient, project_id: str, auth_base: str, apply: bool) -> None:
+    """Find or create the agentic client Omnigent uses as its OAuth client; fills plan.omnigent.client_id."""
     om = plan.omnigent
     if om.has_client_id:
-        plan.actions.append(f"use existing Inbound App client_id {om.client_id} (from config)")
+        plan.actions.append(f"use existing agentic client client_id {om.client_id} (from config)")
         return
-    existing = [a for a in await client.list_inbound_apps() if a.get("name") == om.inbound_app_name]
+    existing = [a for a in await client.list_agentic_clients() if a.get("name") == om.client_name]
     if existing:
         app = existing[0]
         missing = [u for u in callback_urls(plan) if u not in (app.get("approvedCallbackUrls") or [])]
         plan.omnigent = replace(om, client_id=app.get("clientId") or "")
         note = f"; add these redirect URIs to it in the Console: {missing}" if missing else ""
-        plan.actions.append(f"use existing Inbound App {om.inbound_app_name!r} ({app.get('id')}){note}")
+        plan.actions.append(f"use existing agentic client {om.client_name!r} ({app.get('id')}){note}")
         return
-    body = inbound_app_body(plan, project_id, auth_base)
-    plan.actions.append(f"create Inbound App {om.inbound_app_name!r} with redirect URIs {body['approvedCallbackUrls']}")
+    body = agentic_client_body(plan, project_id, auth_base)
+    plan.actions.append(f"create agentic client {om.client_name!r} with redirect URIs {body['approvedCallbackUrls']}")
     if not apply:
         return
-    created = await client.create_inbound_app(body)
+    created = await client.create_agentic_client(body)
     if created.get("cleartext"):
         _write_secret(om.secret_file, created["cleartext"])
-        plan.actions.append(f"wrote the Inbound App client secret to {om.secret_file} (mode 0600)")
-    loaded = await client.load_inbound_app(created["id"])
+        plan.actions.append(f"wrote the agentic client secret to {om.secret_file} (mode 0600)")
+    loaded = await client.load_agentic_client(created["id"])
     plan.omnigent = replace(om, client_id=loaded.get("clientId") or "")
 
 
@@ -253,7 +253,7 @@ def render_registry(plan: Plan, auth_base: str) -> str:
     }
     header = (
         "# Generated by `omnigent-descope provision`. Point OMNIGENT_MCP_REGISTRY at this file.\n"
-        "# Register each callback on the Descope Inbound App used as client_id:\n"
+        "# Register each callback on the Descope agentic client used as client_id:\n"
         + "".join(f"#   {plan.omnigent.public_url}/v1/connections/mcp-{s.id}/callback\n" for s in plan.resources)
         + "".join(
             f"# Gateway env for {s.id}: "
@@ -282,7 +282,7 @@ async def resolve_auth_servers(plan: Plan, client: DescopeClient) -> None:
         if not url and (res.get("dynamicRegistrationSettings") or {}).get("issuerType") == "mcpServer":
             url = client.agentic_discovery_url(res["id"])
         if not url:
-            continue  # project-level issuer: the generic Inbound App endpoints apply
+            continue  # project-level issuer: the generic agentic client endpoints apply
         doc = await client.get_json(url)
         plan.auth_servers[spec.id] = AuthServer(
             issuer=doc.get("issuer") or info.get("issuer", ""),

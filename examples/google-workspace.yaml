@@ -19,11 +19,11 @@ connections:
 
 omnigent:
   public_url: http://localhost:18780            # Omnigent server (local demo default)
-  inbound_app_name: Omnigent                    # found or created by `provision --apply`
+  client_name: Omnigent                    # found or created by `provision --apply`
   secret_file: .omnigent-descope/omnigent-client-secret
   client_secret_env: DESCOPE_OMNIGENT_CLIENT_SECRET
   scopes: [openid, offline_access]
-  issuer: project                               # project-level Inbound App issuer
+  issuer: project                               # project-level agentic client issuer
 
 resources:
   descope-connections:

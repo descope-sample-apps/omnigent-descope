@@ -32,12 +32,12 @@ This sample makes Descope provide both.
 
 | Capability | How it works | Descope feature |
 | --- | --- | --- |
-| **Human sign-in** | Omnigent's built-in OIDC SSO points at Descope | [Inbound Apps](https://docs.descope.com/identity-federation/inbound-apps) |
-| **Agent identity** | Agents present a Descope-issued access token to the gateway, which checks it against the project's signing keys (JWKS) | Inbound Apps · [MCP Resources](https://docs.descope.com/agentic-identity-hub) |
+| **Human sign-in** | Omnigent's built-in OIDC SSO points at Descope | [Agentic clients](https://docs.descope.com/agentic-identity-hub) |
+| **Agent identity** | Agents present a Descope-issued access token to the gateway, which checks it against the project's signing keys (JWKS) | Agentic clients · [MCP Resources](https://docs.descope.com/agentic-identity-hub) |
 | **Credential management** | The gateway fetches each user's OAuth token from Descope on every call and attaches it to the third-party request. Agents never see it. | [Connections](https://docs.descope.com/agentic-identity-hub/core-components/connections) (Outbound Apps) |
 | **User consent** | Descope generates a consent link that the client shows to the user through [MCP URL elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) | Connections |
 | **Org-wide credentials** | Tenant-level connections shared by everyone in a tenant | Connections (tenant tokens) |
-| **Registration** | One command creates Descope MCP Resources and the Omnigent Inbound App, and writes Omnigent's MCP registry | Management API |
+| **Registration** | One command creates Descope MCP Resources and the Omnigent agentic client, and writes Omnigent's MCP registry | Management API |
 
 ## Architecture
 
@@ -57,7 +57,7 @@ flowchart TB
 
     subgraph descope["Descope"]
         direction LR
-        as["Authorization server<br/>Inbound Apps + MCP Resource"]
+        as["Authorization server<br/>agentic clients + MCP Resource"]
         vault["Connections<br/>per-user token vault"]
     end
 
@@ -79,7 +79,7 @@ makes a call.
 
 ### 1. People sign in to Omnigent with Descope
 
-Omnigent's built-in OIDC support is configured with a Descope Inbound App as the identity
+Omnigent's built-in OIDC support is configured with a Descope agentic client as the identity
 provider. `omnigent-descope oidc-env` prints the settings.
 
 ```mermaid
@@ -87,7 +87,7 @@ sequenceDiagram
     autonumber
     actor U as User
     participant O as Omnigent server
-    participant D as Descope (Inbound App)
+    participant D as Descope
 
     U->>O: Open Omnigent
     O->>D: Authorization request<br/>(openid email, PKCE S256)
@@ -231,7 +231,7 @@ sequenceDiagram
         end
     end
     CLI->>D: GET /v1/mgmt/thirdparty/apps/load
-    alt Inbound App "Omnigent" missing
+    alt agentic client "Omnigent" missing
         CLI->>D: POST /v1/mgmt/thirdparty/app/create<br/>{approvedCallbackUrls}
         D-->>CLI: {id, cleartext secret}
         CLI->>F: Write secret to secret_file (0600)
@@ -282,7 +282,7 @@ key works, and that every `app_id` exists.
 
 ```bash
 .venv/bin/omnigent-descope provision            # dry run: prints the plan
-.venv/bin/omnigent-descope provision --apply    # creates the Resource and Inbound App
+.venv/bin/omnigent-descope provision --apply    # creates the Resource and agentic client
 ```
 
 ### 4. Run the gateway
@@ -339,7 +339,7 @@ omnigent run examples/agents/descope-assistant.yaml
 | --- | --- |
 | `omnigent-descope serve` | Run the MCP gateway |
 | `omnigent-descope check` | Check discovery, signing keys, the management key, and Outbound App IDs |
-| `omnigent-descope provision [--apply]` | Create or update Descope Resources and the Inbound App, and write Omnigent's registry |
+| `omnigent-descope provision [--apply]` | Create or update Descope Resources and the agentic client, and write Omnigent's registry |
 | `omnigent-descope oidc-env --domain …` | Print Omnigent's SSO settings for Descope |
 | `omnigent-descope login` / `token` | Sign an agent in from the terminal, and print a fresh access token |
 
@@ -396,8 +396,8 @@ resources:
   requires a trusted `iss` and an `exp`, and checks `aud` and scopes when configured.
 - **Users consent once per app.** Consent links are created with the user's own token, so a
   connection can't be bound to anyone else.
-- **Secrets stay on the server side.** The management key lives only on the gateway. The Inbound
-  App secret is written to a 0600 file and never printed.
+- **Secrets stay on the server side.** The management key lives only on the gateway. The agentic
+  client secret is written to a 0600 file and never printed.
 
 ## Limitations
 
@@ -414,7 +414,7 @@ resources:
 src/omnigent_descope/
 ├── gateway.py       # MCP server: tools, URL elicitation, /connect/done
 ├── auth.py          # Descope JWT verification (JWKS)
-├── descope_api.py   # Connections, Resources and Inbound Apps API client
+├── descope_api.py   # Connections, Resources and agentic clients API client
 ├── provision.py     # Descope Resources → Omnigent MCP registry
 ├── config.py        # Settings and connections.yaml
 └── cli.py           # serve, check, provision, oidc-env, login, token

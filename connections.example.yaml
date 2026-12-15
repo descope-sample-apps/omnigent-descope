@@ -36,7 +36,7 @@ connections:
 # and writes an Omnigent MCP registry (OMNIGENT_MCP_REGISTRY) that points at them.
 omnigent:
   public_url: https://agents.example.com          # Omnigent server's public URL
-  client_id: <Descope Inbound App client ID>      # Omnigent acts as this OAuth client
+  client_id: <Descope agentic client ID>      # Omnigent acts as this OAuth client
   client_secret_env: DESCOPE_OMNIGENT_CLIENT_SECRET
   scopes: [openid, offline_access]
 
