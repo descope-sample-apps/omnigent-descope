@@ -46,9 +46,7 @@ resources:
     description: GitHub, Google Calendar and Slack through Descope-held credentials
     url: https://gateway.example.com/mcp           # this gateway's MCP URL = token audience
     connections: [github, google-calendar, slack]  # -> connectionsScopes on the Resource
-  # Any other MCP server can be registered the same way, e.g.:
-  # crm:
-  #   title: CRM tools
-  #   url: https://crm-mcp.example.com/mcp
-  #   tools: [search_accounts, get_deal]
-  #   scopes: [crm:read]
+  internal-handbook:                               # your own MCP server, protected by Descope
+    title: Company Handbook                        # (examples/internal-mcp-server)
+    url: https://handbook-mcp.example.com/mcp      # its own Resource and token audience
+    tools: [whoami, search_pages, get_page]

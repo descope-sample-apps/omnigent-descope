@@ -203,12 +203,12 @@ Each connection becomes a scope on the Resource, for example `connections:gmail`
 
 ## Add APIs and MCP servers
 
-Adding a service is a Console step, a few lines in `connections.yaml`, and `provision --apply`. No code changes.
+Adding a service is a Console step, a few lines in `connections.yaml`, and `provision --apply`.
 
 | To add | In Descope | In `connections.yaml` | What agents get |
 | --- | --- | --- | --- |
 | **A third-party API** (Slack, Jira, HubSpot…) | [Create a Connection](https://docs.descope.com/agentic-identity-hub/core-components/connections/create-connections) | An entry under `connections`, added to the gateway's `resources.<id>.connections` | `call_api` with that connection. Users connect once. |
-| **Your own MCP server** | An [MCP Resource](https://docs.descope.com/agentic-identity-hub/core-components/mcp-servers) for its URL (`provision` creates it). The server [checks Descope tokens](https://docs.descope.com/mcp). | An entry under `resources` with its `url` and `tools` | The server's own tools, signed in with Descope |
+| **Your own MCP server** | An [MCP Resource](https://docs.descope.com/agentic-identity-hub/core-components/mcp-servers) for its URL (`provision` creates it). The server checks Descope tokens ([example](#build-an-internal-mcp-server)). | An entry under `resources` with its `url` and `tools` | The server's own tools, signed in with Descope |
 
 ```yaml
 connections:
@@ -222,13 +222,32 @@ resources:
     url: https://gateway.example.com/mcp
     connections: [gmail, slack]          # adds the connections:slack scope
 
-  internal-wiki:                         # 2. your own MCP server
-    title: Internal Wiki
-    url: https://wiki-mcp.example.com/mcp
-    tools: [search_pages, get_page]
+  internal-handbook:                     # 2. your own MCP server
+    title: Company Handbook
+    url: https://handbook-mcp.example.com/mcp
+    tools: [whoami, search_pages, get_page]
 ```
 
 Then run `omnigent-descope provision --apply`. If the Omnigent client needs a new redirect URI, `provision` tells you which one to add.
+
+### Build an internal MCP server
+
+[`examples/internal-mcp-server/server.py`](examples/internal-mcp-server/server.py) is a small company-handbook MCP server protected by Descope. It:
+
+- accepts only Descope tokens, checked against your project's signing keys
+- tells MCP clients to sign in with Descope (protected-resource metadata)
+- knows which user and tenant is calling, from the token
+
+```bash
+DESCOPE_PROJECT_ID=P... \
+SERVER_PUBLIC_URL=https://handbook-mcp.example.com \
+DESCOPE_TOKEN_AUDIENCE=https://handbook-mcp.example.com/mcp \
+  .venv/bin/python examples/internal-mcp-server/server.py
+```
+
+Then add it under `resources` (as above) and run `provision --apply`. Copy the file and replace the tools with your own. To build a server in another language, see Descope's [MCP SDKs](https://docs.descope.com/mcp/sdks).
+
+**No token exchange needed.** Omnigent connects to each MCP server separately and asks Descope for a token meant for that server's URL. Each server gets its own token, and a token for one server is rejected by another (set `DESCOPE_TOKEN_AUDIENCE`). Users approve each server once. If they're already signed in to Descope, it's one click, or none if you turn off the consent screen on the agentic client.
 
 **What this means in Descope**
 
@@ -367,7 +386,7 @@ src/omnigent_descope/
 ├── provision.py    # Descope Resource → Omnigent registry
 ├── config.py       # Settings and connections.yaml
 └── cli.py          # Commands
-examples/           # Google Workspace config, sample agent
+examples/           # Google Workspace config, sample agent, internal MCP server
 deploy/             # Docker Compose and env examples
 Dockerfile
 ```
