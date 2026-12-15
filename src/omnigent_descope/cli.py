@@ -4,7 +4,7 @@
   login       sign in to Descope (OAuth code + PKCE) and store an agent token
   token       print a fresh agent access token (for ${DESCOPE_AGENT_TOKEN})
   oidc-env    print the Omnigent server env block for Descope SSO
-  check       verify Descope config: discovery, management key, outbound apps
+  check       verify Descope config: discovery, management key, Connections
   provision   create/update Descope MCP Resources and write an Omnigent MCP registry
 """
 
@@ -192,11 +192,11 @@ def cmd_check(args: argparse.Namespace) -> None:
         print(f"[FAIL] management key: HTTP {resp.status_code} {resp.text[:200]}")
         sys.exit(1)
     apps = {a.get("id") for a in resp.json().get("apps") or []}
-    print(f"[ok] management key; {len(apps)} outbound apps in project")
+    print(f"[ok] management key; {len(apps)} Connections in project")
     for c in s.connections.values():
         found = c.app_id in apps
         ok &= found
-        print(f"[{'ok' if found else 'FAIL'}] connection {c.name!r} -> outbound app {c.app_id!r}")
+        print(f"[{'ok' if found else 'FAIL'}] connection {c.name!r} -> Connection {c.app_id!r}")
     sys.exit(0 if ok else 1)
 
 

@@ -1,6 +1,5 @@
-"""Minimal async client for the Descope Outbound Apps (Connections) management API.
+"""Minimal async client for the Descope Connections management API.
 
-Endpoints and payloads mirror @descope/node-sdk `management.outboundApplication`.
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ class TokenUnavailable(DescopeError):
 
 
 @dataclass(frozen=True)
-class OutboundToken:
+class ConnectionToken:
     access_token: str
     expires_at: int | None
     scopes: tuple[str, ...]
@@ -64,11 +63,11 @@ class DescopeClient:
         raise TokenUnavailable(resp.status_code, message, code)
 
     @staticmethod
-    def _token(data: dict) -> OutboundToken:
+    def _token(data: dict) -> ConnectionToken:
         tok = data.get("token") or {}
         if not tok.get("accessToken"):
             raise TokenUnavailable(404, "no access token stored")
-        return OutboundToken(
+        return ConnectionToken(
             access_token=tok["accessToken"],
             expires_at=tok.get("accessTokenExpiry"),
             scopes=tuple(tok.get("scopes") or ()),
@@ -76,7 +75,7 @@ class DescopeClient:
 
     async def fetch_user_token(
         self, app_id: str, user_id: str, scopes: list[str] | tuple[str, ...] = (), tenant_id: str | None = None
-    ) -> OutboundToken:
+    ) -> ConnectionToken:
         """Get a valid (auto-refreshed) access token for a user's connection."""
         body: dict = {"appId": app_id, "userId": user_id, "options": {"withRefreshToken": False}}
         if tenant_id:
@@ -90,7 +89,7 @@ class DescopeClient:
 
     async def fetch_tenant_token(
         self, app_id: str, tenant_id: str, scopes: list[str] | tuple[str, ...] = ()
-    ) -> OutboundToken:
+    ) -> ConnectionToken:
         body: dict = {"appId": app_id, "tenantId": tenant_id, "options": {"withRefreshToken": False}}
         if scopes:
             body["scopes"] = list(scopes)
@@ -188,6 +187,6 @@ class DescopeClient:
         data = await self._request("GET", "/v1/mgmt/thirdparty/app/load", params={"id": app_id})
         return data.get("app") or data
 
-    async def list_outbound_apps(self) -> list[dict]:
+    async def list_connection_apps(self) -> list[dict]:
         data = await self._request("GET", "/v1/mgmt/outbound/apps")
         return list(data.get("apps") or [])

@@ -142,7 +142,7 @@ def mock_not_connected():
     respx.post(f"{API}/v1/mgmt/outbound/app/user/token").mock(
         return_value=httpx.Response(404, json={"errorCode": "E0", "errorDescription": "token not found"}))
     return respx.post(f"{API}/v1/mgmt/outbound/app/connect").mock(
-        return_value=httpx.Response(200, json={"url": f"{API}/v1/outbound/oauth/connect?appId=gh&x=1"}))
+        return_value=httpx.Response(200, json={"url": f"{API}/connect-link?appId=gh&x=1"}))
 
 
 @respx.mock
@@ -155,7 +155,7 @@ async def test_not_connected_raises_url_elicitation(gw, login):
         await gw.call_api("github", "/user", ctx=ctx)
 
     el = ei.value.elicitations[0]
-    assert el.url.startswith(f"{API}/v1/outbound/oauth/connect")
+    assert el.url.startswith(f"{API}/connect-link")
     req = connect.calls.last.request
     # minted with the user's own token, not the management key
     assert req.headers["authorization"] == f"Bearer {PID}:{at.token}"
@@ -171,7 +171,7 @@ async def test_not_connected_falls_back_to_link_without_url_elicitation(gw, logi
     mock_not_connected()
     out = await gw.call_api("github", "/user", ctx=FakeCtx(url_elicitation=False))
     assert out["error"] == "connection_required" and out["requiresConnection"] is True
-    assert out["connectionUrl"].startswith(f"{API}/v1/outbound/oauth/connect")
+    assert out["connectionUrl"].startswith(f"{API}/connect-link")
 
 
 @respx.mock
@@ -195,7 +195,7 @@ async def test_upstream_401_asks_to_reconnect(gw, login):
         return_value=httpx.Response(200, json={"token": {"accessToken": "revoked"}}))
     respx.get("https://api.github.com/user").mock(return_value=httpx.Response(401))
     respx.post(f"{API}/v1/mgmt/outbound/app/connect").mock(
-        return_value=httpx.Response(200, json={"url": "https://api.descope.com/v1/outbound/oauth/connect?appId=gh"}))
+        return_value=httpx.Response(200, json={"url": "https://api.descope.com/connect-link?appId=gh"}))
     assert (await gw.call_api("github", "/user"))["error"] == "connection_required"
 
 
@@ -268,7 +268,7 @@ def test_url_elicitation_over_http(gw):
     with respx.mock(assert_all_called=False) as rx, TestClient(gw.app(), base_url="https://gw.example.com") as c:
         rx.post(f"{API}/v1/mgmt/outbound/app/user/token").mock(return_value=httpx.Response(404, json={}))
         rx.post(f"{API}/v1/mgmt/outbound/app/connect").mock(
-            return_value=httpx.Response(200, json={"url": f"{API}/v1/outbound/oauth/connect?appId=gh"}))
+            return_value=httpx.Response(200, json={"url": f"{API}/connect-link?appId=gh"}))
         init = c.post("/mcp", headers=hdrs, json={
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
             "params": {"protocolVersion": "2025-11-25", "capabilities": {"elicitation": {"url": {}}},
@@ -279,7 +279,7 @@ def test_url_elicitation_over_http(gw):
         r = c.post("/mcp", headers=h2, json={"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                                               "params": {"name": "call_api", "arguments": {"connection": "github", "path": "/user"}}})
         assert '"code":-32042' in r.text.replace(" ", ""), r.text
-        assert "oauth/connect" in r.text
+        assert "/connect-link?appId=gh" in r.text
 
 
 def test_old_connect_page_is_gone(gw):

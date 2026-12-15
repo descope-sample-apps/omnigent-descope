@@ -1,5 +1,5 @@
 # Google Workspace example: Google Calendar, Gmail and Docs as Descope Connections.
-# app_id must match your project's Outbound App IDs; scopes are their default scopes.
+# app_id must match your project's Connection IDs; scopes are their default scopes.
 connections:
   google-calendar:
     app_id: google-calendar

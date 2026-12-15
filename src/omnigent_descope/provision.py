@@ -4,7 +4,7 @@ For every entry under `resources:` in the connections file this:
 
 1. Creates (or updates, matched by URL) a Descope Resource of type `mcp` whose
    `uris` is the MCP server URL, with one `connectionsScopes` entry per linked
-   connection (`connections:<name>` -> `<outboundAppId>:<scope>` values).
+   connection (`connections:<name>` -> `<connectionId>:<scope>` values).
 2. Emits an Omnigent `OMNIGENT_MCP_REGISTRY` service using `auth: oauth` against
    the Descope agentic client authorization server, with `resource` set to the MCP
    URL so Descope issues tokens whose `aud` is that server.
