@@ -164,12 +164,12 @@ def cmd_oidc_env(args: argparse.Namespace) -> None:
     print(f"""# Omnigent server (deploy/docker/.env): Descope as the OIDC IdP
 OMNIGENT_DOMAIN={args.domain}
 OMNIGENT_OIDC_ISSUER={issuer}
-OMNIGENT_OIDC_CLIENT_ID=<Descope Inbound App client ID>
-OMNIGENT_OIDC_CLIENT_SECRET=<Descope Inbound App client secret>
+OMNIGENT_OIDC_CLIENT_ID=<Descope agentic client ID>
+OMNIGENT_OIDC_CLIENT_SECRET=<Descope agentic client secret>
 OMNIGENT_OIDC_TOKEN_ENDPOINT_AUTH_METHOD=client_secret_post
 # Descope id_tokens do not carry auth_time, which Omnigent's forced re-auth requires.
 OMNIGENT_OIDC_REQUIRE_REAUTH=0
-# Register this redirect URI on the Inbound App:
+# Register this redirect URI on the agentic client:
 #   https://{args.domain}/auth/callback""")
 
 
@@ -205,7 +205,7 @@ def cmd_provision(args: argparse.Namespace) -> None:
     import asyncio
 
     from .descope_api import DescopeClient
-    from .provision import ensure_inbound_app, load_plan, provision, render_registry, resolve_auth_servers
+    from .provision import ensure_agentic_client, load_plan, provision, render_registry, resolve_auth_servers
 
     plan = load_plan(args.file)
     base = os.environ.get("DESCOPE_BASE_URL", DEFAULT_BASE).rstrip("/")
@@ -215,7 +215,7 @@ def cmd_provision(args: argparse.Namespace) -> None:
     async def run():
         try:
             await provision(plan, client, apply=args.apply)
-            await ensure_inbound_app(plan, client, project, base, apply=args.apply)
+            await ensure_agentic_client(plan, client, project, base, apply=args.apply)
             await resolve_auth_servers(plan, client)
         finally:
             await client.aclose()

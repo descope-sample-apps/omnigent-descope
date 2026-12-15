@@ -107,7 +107,7 @@ def test_registry_maps_to_descope_oauth(plan):
 
 
 @respx.mock
-async def test_creates_inbound_app_and_stores_secret(tmp_path, monkeypatch):
+async def test_creates_agentic_client_and_stores_secret(tmp_path, monkeypatch):
     p = tmp_path / "c.yaml"
     p.write_text(CFG.replace("  client_id: CLIENT1\n", f"  secret_file: {tmp_path}/sec\n"))
     plan = load_plan(p)
@@ -116,8 +116,8 @@ async def test_creates_inbound_app_and_stores_secret(tmp_path, monkeypatch):
         return_value=httpx.Response(200, json={"id": "TPA1", "cleartext": "s3cret"}))
     respx.get(f"{API}/v1/mgmt/thirdparty/app/load").mock(return_value=httpx.Response(200, json={"id": "TPA1", "clientId": "CID9"}))
 
-    from omnigent_descope.provision import ensure_inbound_app
-    await ensure_inbound_app(plan, DescopeClient("P1", "K"), "P1", API, apply=True)
+    from omnigent_descope.provision import ensure_agentic_client
+    await ensure_agentic_client(plan, DescopeClient("P1", "K"), "P1", API, apply=True)
 
     body = json.loads(create.calls.last.request.content)
     assert body["name"] == "Omnigent"
@@ -135,15 +135,15 @@ async def test_creates_inbound_app_and_stores_secret(tmp_path, monkeypatch):
 
 
 @respx.mock
-async def test_reuses_existing_inbound_app_and_reports_missing_callbacks(tmp_path):
+async def test_reuses_existing_agentic_client_and_reports_missing_callbacks(tmp_path):
     p = tmp_path / "c.yaml"
     p.write_text(CFG.replace("  client_id: CLIENT1\n", ""))
     plan = load_plan(p)
     respx.get(f"{API}/v1/mgmt/thirdparty/apps/load").mock(return_value=httpx.Response(200, json={"apps": [
         {"id": "TPA2", "name": "Omnigent", "clientId": "CID2", "approvedCallbackUrls": ["https://agents.example.com/auth/callback"]}]}))
     create = respx.post(f"{API}/v1/mgmt/thirdparty/app/create")
-    from omnigent_descope.provision import ensure_inbound_app
-    await ensure_inbound_app(plan, DescopeClient("P1", "K"), "P1", API, apply=True)
+    from omnigent_descope.provision import ensure_agentic_client
+    await ensure_agentic_client(plan, DescopeClient("P1", "K"), "P1", API, apply=True)
     assert not create.called and plan.omnigent.client_id == "CID2"
     assert "mcp-crm/callback" in plan.actions[-1]
 
