@@ -9,7 +9,7 @@
 [![MCP](https://img.shields.io/badge/MCP-Streamable_HTTP-000000.svg)](https://modelcontextprotocol.io)
 [![Descope](https://img.shields.io/badge/Descope-Agentic_Identity_Hub-6C47FF.svg)](https://docs.descope.com/agentic-identity-hub)
 
-[Overview](#overview) · [How it works](#how-it-works) · [Quickstart](#quickstart) · [Deploy](#deploy) · [Reference](#reference) · [Security](#security)
+[Overview](#overview) · [How it works](#how-it-works) · [Add services](#add-apis-and-mcp-servers) · [Quickstart](#quickstart) · [Deploy](#deploy) · [Reference](#reference) · [Security](#security)
 
 </div>
 
@@ -23,7 +23,7 @@
 | **Agent identity** | Every agent call carries a Descope token for the user it acts for |
 | **Third-party access** | [Connections](https://docs.descope.com/agentic-identity-hub/core-components/connections) store each user's Google, GitHub or Slack tokens. Agents never see them. |
 | **Connecting accounts** | Users connect from a link the agent shows them, or ahead of time in the Descope [Admin Portal](#connect-accounts-from-the-admin-portal) |
-| **Setup** | One command registers everything in Descope and writes Omnigent's MCP registry |
+| **Adding services** | New APIs become Connections and new MCP servers become MCP Resources, each [added in a few lines](#add-apis-and-mcp-servers) |
 
 ## How it works
 
@@ -200,6 +200,43 @@ sequenceDiagram
 ```
 
 Each connection becomes a scope on the Resource, for example `connections:gmail`.
+
+## Add APIs and MCP servers
+
+Adding a service is a Console step, a few lines in `connections.yaml`, and `provision --apply`. No code changes.
+
+| To add | In Descope | In `connections.yaml` | What agents get |
+| --- | --- | --- | --- |
+| **A third-party API** (Slack, Jira, HubSpot…) | [Create a Connection](https://docs.descope.com/agentic-identity-hub/core-components/connections/create-connections) | An entry under `connections`, added to the gateway's `resources.<id>.connections` | `call_api` with that connection. Users connect once. |
+| **Your own MCP server** | An [MCP Resource](https://docs.descope.com/agentic-identity-hub/core-components/mcp-servers) for its URL (`provision` creates it). The server [checks Descope tokens](https://docs.descope.com/mcp). | An entry under `resources` with its `url` and `tools` | The server's own tools, signed in with Descope |
+
+```yaml
+connections:
+  slack:                                 # 1. a third-party API
+    app_id: slack                        # Connection ID in Descope
+    base_url: https://slack.com/api
+    scopes: [chat:write, channels:read]
+
+resources:
+  descope-connections:
+    url: https://gateway.example.com/mcp
+    connections: [gmail, slack]          # adds the connections:slack scope
+
+  internal-wiki:                         # 2. your own MCP server
+    title: Internal Wiki
+    url: https://wiki-mcp.example.com/mcp
+    tools: [search_pages, get_page]
+```
+
+Then run `omnigent-descope provision --apply`. If the Omnigent client needs a new redirect URI, `provision` tells you which one to add.
+
+**What this means in Descope**
+
+- **Every API credential lives in Connections.** You can see, revoke and audit each user's access in one place, and employees can manage it themselves in the [Admin Portal](#connect-accounts-from-the-admin-portal).
+- **Every MCP server is an MCP Resource.** Each one has its own URL, scopes and access policy in Descope.
+- **One agentic client serves them all.** Omnigent signs users in once, with a separate token for each service.
+
+A third-party MCP server that runs its own sign-in can also go straight into Omnigent's registry with `auth: oauth`. Its tokens then stay in Omnigent rather than Descope, so they don't appear in Connections or the Admin Portal.
 
 ## Quickstart
 

@@ -8,7 +8,7 @@ import yaml
 
 from omnigent_descope.config import ConfigError
 from omnigent_descope.descope_api import DescopeClient
-from omnigent_descope.provision import load_plan, provision, render_registry
+from omnigent_descope.provision import load_plan, provision, registry_service, render_registry, resource_body
 
 API = "https://api.descope.com"
 CFG = textwrap.dedent("""
@@ -204,3 +204,25 @@ async def test_project_issuer_is_default_and_skips_lookup(plan):
     gw = yaml.safe_load(text)["services"][0]["oauth"]
     assert gw["authorize_url"] == f"{API}/oauth2/v1/apps/authorize" and gw["token_url"] == f"{API}/oauth2/v1/apps/token"
     assert "DESCOPE_AUTH_ISSUER" not in text and "DESCOPE_TOKEN_AUDIENCE=https://gw.example.com/mcp" in text
+
+
+def test_own_mcp_server_resource_without_connections(tmp_path):
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(
+        "connections:\n"
+        "  slack: {app_id: slack, base_url: 'https://slack.com/api'}\n"
+        "omnigent: {public_url: 'https://agents.example.com', client_id: abc}\n"
+        "resources:\n"
+        "  internal-wiki:\n"
+        "    title: Internal Wiki\n"
+        "    url: https://wiki-mcp.example.com/mcp\n"
+        "    tools: [search_pages, get_page]\n"
+    )
+    plan = load_plan(cfg)
+    (spec,) = plan.resources
+    body = resource_body(spec, plan.connections)
+    assert body["type"] == "mcp" and body["uris"] == ["https://wiki-mcp.example.com/mcp"]
+    assert not body.get("scopes", {}).get("connectionsScopes")
+    svc = registry_service(spec, plan.omnigent, "https://api.descope.com")
+    assert svc["tools"] == ["search_pages", "get_page"]
+    assert svc["auth"] == "oauth" and svc["oauth"]["resource"] == "https://wiki-mcp.example.com/mcp"
