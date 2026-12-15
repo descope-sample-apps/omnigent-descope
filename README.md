@@ -32,7 +32,7 @@ This sample makes Descope provide both.
 
 | Capability | How it works | Descope feature |
 | --- | --- | --- |
-| **Human sign-in** | Omnigent's built-in OIDC SSO points at Descope | [Agentic clients](https://docs.descope.com/agentic-identity-hub) |
+| **Human sign-in** | Omnigent's built-in OIDC SSO points at Descope, which can federate to your company's existing SSO provider (Okta, Entra ID, Google Workspace, any SAML or OIDC IdP) through a Descope tenant | [Agentic clients](https://docs.descope.com/agentic-identity-hub) |
 | **Agent identity** | Agents present a Descope-issued access token to the gateway, which checks it against the project's signing keys (JWKS) | Agentic clients · [MCP Resources](https://docs.descope.com/agentic-identity-hub) |
 | **Credential management** | The gateway fetches each user's OAuth token from Descope on every call and attaches it to the third-party request. Agents never see it. | [Connections](https://docs.descope.com/agentic-identity-hub/core-components/connections) (Outbound Apps) |
 | **User consent** | Descope generates a consent link for the user, returned as a tool result or through [MCP URL elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) | Connections |
@@ -99,6 +99,14 @@ You can also skip the registry and point an agent's YAML straight at the gateway
 Omnigent's built-in OIDC support is configured with a Descope agentic client as the identity
 provider. `omnigent-descope oidc-env` prints the settings.
 
+**Bring your existing SSO.** Descope can federate to the identity provider your company already
+uses, such as Okta, Microsoft Entra ID, Google Workspace, or any SAML or OIDC IdP. Create a
+[tenant](https://docs.descope.com/management/tenant-management) for your organization in
+Descope, [configure SSO](https://docs.descope.com/sso) on it, and map your email domain to the
+tenant. Employees then sign in to Omnigent with their corporate credentials. Omnigent only ever
+talks to Descope, so it needs no per-IdP setup, and the same tenant also scopes tenant-level
+Connections (`level: tenant`).
+
 ```mermaid
 sequenceDiagram
     autonumber
@@ -109,7 +117,12 @@ sequenceDiagram
     U->>O: Open Omnigent
     O->>D: Authorization request<br/>(openid email profile, PKCE S256)
     D->>U: Descope login flow
-    U->>D: Authenticate (SSO, passkey, OTP…)
+    alt Email domain belongs to an SSO tenant
+        D->>U: Redirect to company IdP (Okta, Entra ID…)
+        U->>D: Corporate sign-in (SAML / OIDC assertion)
+    else Other users
+        U->>D: Authenticate (passkey, OTP, social…)
+    end
     D->>O: Redirect to /auth/callback with code
     O->>D: Exchange code (client secret + PKCE verifier)
     D-->>O: id_token (iss, aud, email)
