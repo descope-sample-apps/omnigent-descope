@@ -45,15 +45,15 @@ flowchart TB
 
     subgraph descope["Descope"]
         direction LR
-        as["Sign-in and tokens"]
+        as["Authorization server<br/>signs users in · issues Descope tokens"]
         vault["Connections<br/>each user's third-party tokens"]
     end
 
     apis[("Google · GitHub · Slack · …")]
 
     user -- "1 · sign in" --> sso
-    sso --> as
-    reg -.-> as
+    sso -- "employee signs in" --> as
+    reg -. "gets each user's Descope token" .-> as
     agent -- "2 · tool call" --> reg
     reg -- "3 · tool call + Descope token" --> mcp
     mcp -- "4 · get user's token" --> vault
