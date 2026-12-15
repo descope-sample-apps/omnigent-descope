@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.egg-info/
+.env
+connections.yaml
+.pytest_cache/
+.omnigent-descope/
+
+# Project-specific files (real project/client IDs)
+examples/indeed-demo*

@@ -1,0 +1,36 @@
+# Google Workspace example: Google Calendar, Gmail and Docs as Descope Connections.
+# app_id must match your project's Outbound App IDs; scopes are their default scopes.
+connections:
+  google-calendar:
+    app_id: google-calendar
+    base_url: https://www.googleapis.com/calendar/v3
+    scopes: [https://www.googleapis.com/auth/calendar]
+    description: Google Calendar
+  gmail:
+    app_id: gmail
+    base_url: https://gmail.googleapis.com/gmail/v1
+    scopes: [https://mail.google.com/]
+    description: Gmail
+  google-docs:
+    app_id: google-docs
+    base_url: https://docs.googleapis.com/v1
+    scopes: [https://www.googleapis.com/auth/documents]
+    description: Google Docs
+
+omnigent:
+  public_url: http://localhost:18780            # Omnigent server (local demo default)
+  inbound_app_name: Omnigent                    # found or created by `provision --apply`
+  secret_file: .omnigent-descope/omnigent-client-secret
+  client_secret_env: DESCOPE_OMNIGENT_CLIENT_SECRET
+  scopes: [openid, offline_access]
+  issuer: project                               # project-level Inbound App issuer
+
+resources:
+  descope-connections:
+    title: Descope Connections (Omnigent)
+    description: Google Calendar, Gmail and Docs through Descope-held credentials
+    url: http://localhost:8787/mcp              # the gateway's MCP URL = token audience
+    connections: [google-calendar, gmail, google-docs]
+    # Descope grants connections:* scopes only if a project access policy allows them;
+    # otherwise sign-in fails with invalid_scope. Set to true once such a policy exists.
+    request_connection_scopes: false

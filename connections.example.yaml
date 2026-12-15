@@ -1,0 +1,54 @@
+# Each connection maps a name the agent uses to a Descope Outbound App
+# (Console > Connections / Outbound Apps). Descope stores and refreshes the
+# OAuth tokens; the gateway only ever calls `base_url` with them.
+connections:
+  github:
+    app_id: github                     # Outbound App ID in Descope
+    base_url: https://api.github.com
+    scopes: [repo, read:user]
+    description: GitHub repositories, issues and pull requests
+    default_headers:
+      Accept: application/vnd.github+json
+      X-GitHub-Api-Version: "2022-11-28"
+
+  google-calendar:
+    app_id: google-calendar
+    base_url: https://www.googleapis.com/calendar/v3
+    scopes: [https://www.googleapis.com/auth/calendar.readonly]
+    description: The user's Google Calendar (read-only)
+
+  slack:
+    app_id: slack
+    base_url: https://slack.com/api
+    scopes: [channels:read, chat:write]
+    description: Slack as the user
+
+  # A tenant-level connection: a tenant admin connects it once, and every
+  # agent acting in that tenant (the token's `dct` claim) uses it.
+  jira:
+    app_id: jira
+    base_url: https://api.atlassian.com
+    level: tenant
+    description: Company Jira (shared tenant connection)
+
+# ---------------------------------------------------------------------------
+# Used by `omnigent-descope provision`: creates/updates Descope MCP Resources
+# and writes an Omnigent MCP registry (OMNIGENT_MCP_REGISTRY) that points at them.
+omnigent:
+  public_url: https://agents.example.com          # Omnigent server's public URL
+  client_id: <Descope Inbound App client ID>      # Omnigent acts as this OAuth client
+  client_secret_env: DESCOPE_OMNIGENT_CLIENT_SECRET
+  scopes: [openid, offline_access]
+
+resources:
+  descope-connections:                             # Omnigent registry service id
+    title: Descope Connections
+    description: GitHub, Google Calendar and Slack through Descope-held credentials
+    url: https://gateway.example.com/mcp           # this gateway's MCP URL = token audience
+    connections: [github, google-calendar, slack]  # -> connectionsScopes on the Resource
+  # Any other MCP server can be registered the same way, e.g.:
+  # crm:
+  #   title: CRM tools
+  #   url: https://crm-mcp.example.com/mcp
+  #   tools: [search_accounts, get_deal]
+  #   scopes: [crm:read]
