@@ -1,13 +1,13 @@
 # omnigent-descope gateway
 FROM python:3.12-slim AS build
 WORKDIR /src
-RUN pip install --no-cache-dir uv
+RUN pip install --no-cache-dir --root-user-action=ignore uv
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 RUN uv venv /opt/venv && uv pip install --python /opt/venv/bin/python --no-cache .
 
 FROM python:3.12-slim
-RUN useradd --system --uid 10001 --home /app gateway
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin gateway
 COPY --from=build /opt/venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
