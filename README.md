@@ -120,7 +120,12 @@ sequenceDiagram
     O-->>A: Result
 ```
 
-For a local agent without the registry, run `omnigent-descope login`, then pass `omnigent-descope token` in the agent's `Authorization` header ([example](examples/agents/descope-assistant.yaml)).
+**Other MCP clients** (Claude, VS Code, Cursor…) can connect to the gateway or your internal MCP servers directly. Each needs an agentic client in Descope, created in one of two ways:
+
+- **Manually**, in the Console or by `provision`. This is how the Omnigent client is created.
+- **Automatically, with CIMD** (Client ID Metadata Documents). Turn on **Enable CIMD** under Project Settings → OIDC → Client Registration, and approve the domains clients may come from. Clients then register themselves the first time they connect. See [Client registration methods](https://docs.descope.com/agentic-identity-hub/core-components/mcp-servers/registration-methods).
+
+The gateway and the example internal server already tell clients to sign in with Descope, so no change is needed on the server side. For a script or local agent, `omnigent-descope login` and `omnigent-descope token` give you a token to pass in the `Authorization` header ([example](examples/agents/descope-assistant.yaml)).
 
 ### 3. Agents call third-party APIs
 
@@ -253,7 +258,7 @@ Then add it under `resources` (as above) and run `provision --apply`. Copy the f
 
 - **Every API credential lives in Connections.** You can see, revoke and audit each user's access in one place, and employees can manage it themselves in the [Admin Portal](#connect-accounts-from-the-admin-portal).
 - **Every MCP server is an MCP Resource.** Each one has its own URL, scopes and access policy in Descope.
-- **One agentic client serves them all.** Omnigent signs users in once, with a separate token for each service.
+- **Agentic clients are the agents' identities.** Omnigent's is created by `provision` and gets a separate token for each service. Other clients, such as Claude or VS Code, can register themselves with CIMD.
 
 A third-party MCP server that runs its own sign-in can also go straight into Omnigent's registry with `auth: oauth`. Its tokens then stay in Omnigent rather than Descope, so they don't appear in Connections or the Admin Portal.
 
