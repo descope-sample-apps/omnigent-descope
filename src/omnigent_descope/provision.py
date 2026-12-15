@@ -58,6 +58,9 @@ class OmnigentSettings:
     client_name: str = "Omnigent"
     login_page_url: str | None = None
     secret_file: str = ".omnigent-descope/omnigent-client-secret"
+    # Employee sign-in to Omnigent uses a Descope Federated App (OIDC), not the agentic client.
+    sign_in_app_name: str = "Omnigent"
+    sign_in_secret_file: str = ".omnigent-descope/omnigent-sign-in-secret"
     # "project": sign in against the project-level agentic client authorization server
     # (https://api.descope.com/v1/apps/<project>). "resource": use each Resource's own
     # issuer (/v1/apps/agentic/<project>/<resourceId>), which needs that feature enabled.
@@ -84,6 +87,7 @@ class Plan:
     connections: dict[str, Connection]
     actions: list[str] = field(default_factory=list)
     auth_servers: dict[str, AuthServer] = field(default_factory=dict)  # by ResourceSpec.id
+    sign_in: dict[str, str] = field(default_factory=dict)  # Federated App: client_id, issuer
 
 
 def load_plan(path: str | Path) -> Plan:
@@ -101,6 +105,8 @@ def load_plan(path: str | Path) -> Plan:
         login_page_url=om.get("login_page_url"),
         secret_file=str(om.get("secret_file") or ".omnigent-descope/omnigent-client-secret"),
         issuer=str(om.get("issuer") or "project"),
+        sign_in_app_name=str(om.get("sign_in_app_name") or "Omnigent"),
+        sign_in_secret_file=str(om.get("sign_in_secret_file") or ".omnigent-descope/omnigent-sign-in-secret"),
     )
     if omnigent.issuer not in ("project", "resource"):
         raise ConfigError("omnigent.issuer must be 'project' or 'resource'")
@@ -198,8 +204,9 @@ def registry_service(spec: ResourceSpec, om: OmnigentSettings, auth_base: str, s
 
 
 def callback_urls(plan: Plan) -> list[str]:
+    """Redirect URIs the agentic client needs: one per MCP registry service."""
     base = plan.omnigent.public_url
-    return [f"{base}/auth/callback", *(f"{base}/v1/connections/mcp-{r.id}/callback" for r in plan.resources)]
+    return [f"{base}/v1/connections/mcp-{r.id}/callback" for r in plan.resources]
 
 
 def agentic_client_body(plan: Plan, project_id: str, auth_base: str) -> dict:
@@ -244,6 +251,35 @@ async def ensure_agentic_client(plan: Plan, client: DescopeClient, project_id: s
         plan.actions.append(f"wrote the agentic client secret to {om.secret_file} (mode 0600)")
     loaded = await client.load_agentic_client(created["id"])
     plan.omnigent = replace(om, client_id=loaded.get("clientId") or "")
+
+
+async def ensure_sign_in_app(plan: Plan, client: DescopeClient, project_id: str, auth_base: str, apply: bool) -> None:
+    """Find or create the Federated App (OIDC) employees use to sign in to Omnigent; fills plan.sign_in."""
+    om = plan.omnigent
+    existing = [a for a in await client.list_federated_apps()
+                if a.get("name") == om.sign_in_app_name and a.get("appType") == "oidc"]
+    if existing:
+        app_id = existing[0]["id"]
+        plan.actions.append(f"use existing Federated App {om.sign_in_app_name!r} ({app_id}) for sign-in")
+    else:
+        plan.actions.append(f"create Federated App {om.sign_in_app_name!r} (OIDC) for employee sign-in")
+        if not apply:
+            return
+        created = await client.create_oidc_federated_app({
+            "name": om.sign_in_app_name,
+            "description": "Employee sign-in to Omnigent",
+            "loginPageUrl": f"{auth_base}/login/{project_id}?flow=sign-up-or-in",
+            "enabled": True,
+            "clientType": "confidential",
+        })
+        app_id = created["id"]
+        secret = await client.federated_app_secret(app_id)
+        if secret:
+            _write_secret(om.sign_in_secret_file, secret)
+            plan.actions.append(f"wrote the sign-in app secret to {om.sign_in_secret_file} (mode 0600)")
+    loaded = await client.load_federated_app(app_id)
+    oidc = loaded.get("oidcSettings") or {}
+    plan.sign_in = {"client_id": str(oidc.get("clientId") or ""), "issuer": str(oidc.get("issuer") or "")}
 
 
 def render_registry(plan: Plan, auth_base: str) -> str:

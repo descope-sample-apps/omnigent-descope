@@ -187,6 +187,22 @@ class DescopeClient:
         data = await self._request("GET", "/v1/mgmt/thirdparty/app/load", params={"id": app_id})
         return data.get("app") or data
 
+    # ---- Federated Apps (OIDC sign-in apps, e.g. employee sign-in to Omnigent)
+    async def list_federated_apps(self) -> list[dict]:
+        data = await self._request("GET", "/v1/mgmt/sso/idp/apps/load")
+        return list(data.get("apps") or [])
+
+    async def create_oidc_federated_app(self, app: dict) -> dict:
+        """Returns {"id": ...}."""
+        return await self._request("POST", "/v1/mgmt/sso/idp/app/oidc/create", json=app)
+
+    async def load_federated_app(self, app_id: str) -> dict:
+        return await self._request("GET", "/v1/mgmt/sso/idp/app/load", params={"id": app_id})
+
+    async def federated_app_secret(self, app_id: str) -> str:
+        data = await self._request("GET", "/v1/mgmt/sso/idp/app/secret", params={"id": app_id})
+        return str(data.get("cleartext") or "")
+
     async def list_connection_apps(self) -> list[dict]:
         data = await self._request("GET", "/v1/mgmt/outbound/apps")
         return list(data.get("apps") or [])

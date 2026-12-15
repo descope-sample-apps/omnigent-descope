@@ -71,7 +71,7 @@ def cmd_login(args: argparse.Namespace) -> None:
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     state = secrets.token_urlsafe(24)
-    scopes = args.scopes or os.environ.get("DESCOPE_AGENT_SCOPES", "openid profile email")
+    scopes = args.scopes or os.environ.get("DESCOPE_AGENT_SCOPES", "openid offline_access")
 
     result: dict = {}
     done = threading.Event()
@@ -160,17 +160,18 @@ def cmd_token(args: argparse.Namespace) -> None:
 def cmd_oidc_env(args: argparse.Namespace) -> None:
     project = _env("DESCOPE_PROJECT_ID")
     base = os.environ.get("DESCOPE_BASE_URL", DEFAULT_BASE).rstrip("/")
-    issuer = _discovery(base, project)["issuer"]
-    print(f"""# Omnigent server (deploy/docker/.env): Descope as the OIDC IdP
+    resp = httpx.get(f"{base}/{project}/.well-known/openid-configuration", timeout=10)
+    resp.raise_for_status()
+    issuer = resp.json()["issuer"]
+    client_id = args.client_id or "<Federated App client ID, printed by provision>"
+    print(f"""# Omnigent server (deploy/docker/.env): employees sign in with a Descope Federated App
 OMNIGENT_DOMAIN={args.domain}
 OMNIGENT_OIDC_ISSUER={issuer}
-OMNIGENT_OIDC_CLIENT_ID=<Descope agentic client ID>
-OMNIGENT_OIDC_CLIENT_SECRET=<Descope agentic client secret>
+OMNIGENT_OIDC_CLIENT_ID={client_id}
+OMNIGENT_OIDC_CLIENT_SECRET=<contents of .omnigent-descope/omnigent-sign-in-secret>
 OMNIGENT_OIDC_TOKEN_ENDPOINT_AUTH_METHOD=client_secret_post
-# Descope id_tokens do not carry auth_time, which Omnigent's forced re-auth requires.
-OMNIGENT_OIDC_REQUIRE_REAUTH=0
-# Register this redirect URI on the agentic client:
-#   https://{args.domain}/auth/callback""")
+# Descope ID tokens don't include auth_time yet, which Omnigent's re-auth check needs.
+OMNIGENT_OIDC_REQUIRE_REAUTH=0""")
 
 
 # -------------------------------------------------------------------- check
@@ -205,7 +206,9 @@ def cmd_provision(args: argparse.Namespace) -> None:
     import asyncio
 
     from .descope_api import DescopeClient
-    from .provision import ensure_agentic_client, load_plan, provision, render_registry, resolve_auth_servers
+    from .provision import (
+        ensure_agentic_client, ensure_sign_in_app, load_plan, provision, render_registry, resolve_auth_servers,
+    )
 
     plan = load_plan(args.file)
     base = os.environ.get("DESCOPE_BASE_URL", DEFAULT_BASE).rstrip("/")
@@ -216,6 +219,7 @@ def cmd_provision(args: argparse.Namespace) -> None:
         try:
             await provision(plan, client, apply=args.apply)
             await ensure_agentic_client(plan, client, project, base, apply=args.apply)
+            await ensure_sign_in_app(plan, client, project, base, apply=args.apply)
             await resolve_auth_servers(plan, client)
         finally:
             await client.aclose()
@@ -225,6 +229,9 @@ def cmd_provision(args: argparse.Namespace) -> None:
         print(("" if args.apply else "[dry-run] ") + a, file=sys.stderr)
     Path(args.out).write_text(render_registry(plan, base))
     print(f"Wrote Omnigent MCP registry to {args.out}", file=sys.stderr)
+    if plan.sign_in.get("client_id"):
+        print("Sign-in settings: omnigent-descope oidc-env --domain <your Omnigent domain> "
+              f"--client-id {plan.sign_in['client_id']}", file=sys.stderr)
     if not args.apply:
         print("Nothing changed in Descope. Re-run with --apply to create/update the Resources.", file=sys.stderr)
 
@@ -247,7 +254,8 @@ def main(argv: list[str] | None = None) -> None:
     lp = sub.add_parser("login"); lp.add_argument("--port", type=int, default=8976); lp.add_argument("--scopes")
     lp.set_defaults(fn=cmd_login)
     sub.add_parser("token").set_defaults(fn=cmd_token)
-    op = sub.add_parser("oidc-env"); op.add_argument("--domain", required=True); op.set_defaults(fn=cmd_oidc_env)
+    op = sub.add_parser("oidc-env"); op.add_argument("--domain", required=True); op.add_argument("--client-id")
+    op.set_defaults(fn=cmd_oidc_env)
     sub.add_parser("check").set_defaults(fn=cmd_check)
     pp = sub.add_parser("provision", help="Descope MCP Resources -> Omnigent MCP registry")
     pp.add_argument("--file", default=os.environ.get("CONNECTIONS_FILE", "connections.yaml"))

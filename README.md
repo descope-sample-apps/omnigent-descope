@@ -19,7 +19,7 @@
 
 | What | How |
 | --- | --- |
-| **Employee sign-in** | Omnigent's SSO points at Descope, which can federate to your existing identity provider (Okta, Entra ID, Google Workspace, any SAML or OIDC) |
+| **Employee sign-in** | Omnigent's SSO uses a Descope Federated App, which can federate to your existing identity provider (Okta, Entra ID, Google Workspace, any SAML or OIDC) |
 | **Agent identity** | Every agent call carries a Descope token for the user it acts for |
 | **Third-party access** | [Connections](https://docs.descope.com/agentic-identity-hub/core-components/connections) store each user's Google, GitHub or Slack tokens. Agents never see them. |
 | **Connecting accounts** | Users connect from a link the agent shows them, or ahead of time in the Descope [Admin Portal](#connect-accounts-from-the-admin-portal) |
@@ -68,7 +68,7 @@ flowchart TB
 
 ### 1. Employees sign in
 
-Omnigent's built-in OIDC sign-in uses a Descope [agentic client](https://docs.descope.com/agentic-identity-hub). `omnigent-descope oidc-env` prints the settings.
+Employees sign in to Omnigent through a Descope [Federated App](https://docs.descope.com/sso-integrations) (OIDC), like any other company app. `provision` creates it, and `omnigent-descope oidc-env` prints Omnigent's settings for it. Agents use a separate agentic client (step 2).
 
 To use the identity provider you already have, create a [tenant](https://docs.descope.com/management/tenant-management) for your company, [set up SSO](https://docs.descope.com/sso) on it, and map your email domain. Employees then sign in with their work account, and Omnigent needs no extra setup.
 
@@ -198,9 +198,10 @@ sequenceDiagram
 
     Dev->>CLI: provision --apply
     CLI->>D: Create or update the MCP Resource for the gateway
-    CLI->>D: Create the "Omnigent" agentic client (if missing)
-    D-->>CLI: Client secret
-    CLI->>F: Save secret (owner-only file)
+    CLI->>D: Create the "Omnigent" agentic client, for agents (if missing)
+    CLI->>D: Create the "Omnigent" Federated App, for sign-in (if missing)
+    D-->>CLI: Client secrets
+    CLI->>F: Save secrets (owner-only files)
     CLI->>F: Write omnigent-registry.yaml
 ```
 
@@ -256,6 +257,7 @@ Then add it under `resources` (as above) and run `provision --apply`. Copy the f
 
 **What this means in Descope**
 
+- **Omnigent is a Federated App** for employee sign-in, next to your other company apps.
 - **Every API credential lives in Connections.** You can see, revoke and audit each user's access in one place, and employees can manage it themselves in the [Admin Portal](#connect-accounts-from-the-admin-portal).
 - **Every MCP server is an MCP Resource.** Each one has its own URL, scopes and access policy in Descope.
 - **Agentic clients are the agents' identities.** Omnigent's is created by `provision` and gets a separate token for each service. Other clients, such as Claude or VS Code, can register themselves with CIMD.
@@ -290,7 +292,7 @@ set -a; source .env; set +a
 Then, on the Omnigent server:
 
 ```bash
-.venv/bin/omnigent-descope oidc-env --domain agents.example.com >> deploy/docker/.env   # sign-in
+.venv/bin/omnigent-descope oidc-env --domain agents.example.com --client-id <from provision> >> deploy/docker/.env   # sign-in
 export OMNIGENT_MCP_REGISTRY=$PWD/omnigent-registry.yaml                               # tools
 export DESCOPE_OMNIGENT_CLIENT_SECRET="$(cat .omnigent-descope/omnigent-client-secret)"
 ```
@@ -328,8 +330,8 @@ The container listens on `127.0.0.1:8787`. Put your HTTPS proxy in front of it.
 | --- | --- |
 | `serve` | Runs the gateway |
 | `check` | Checks your project ID, management key and Connection IDs |
-| `provision [--apply]` | Registers the Resource and agentic client, and writes Omnigent's registry |
-| `oidc-env --domain …` | Prints Omnigent's sign-in settings |
+| `provision [--apply]` | Registers the Resource, the agentic client and the sign-in Federated App, and writes Omnigent's registry |
+| `oidc-env --domain … --client-id …` | Prints Omnigent's sign-in settings |
 | `login` / `token` | Signs a local agent in, and prints a fresh token |
 
 ### Environment

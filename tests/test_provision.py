@@ -123,7 +123,6 @@ async def test_creates_agentic_client_and_stores_secret(tmp_path, monkeypatch):
     assert body["name"] == "Omnigent"
     assert body["loginPageUrl"] == f"{API}/login/P1?flow=inbound-apps-user-consent"
     assert body["approvedCallbackUrls"] == [
-        "https://agents.example.com/auth/callback",
         "https://agents.example.com/v1/connections/mcp-descope-connections/callback",
         "https://agents.example.com/v1/connections/mcp-crm/callback",
     ]
@@ -226,3 +225,39 @@ def test_own_mcp_server_resource_without_connections(tmp_path):
     svc = registry_service(spec, plan.omnigent, "https://api.descope.com")
     assert svc["tools"] == ["search_pages", "get_page"]
     assert svc["auth"] == "oauth" and svc["oauth"]["resource"] == "https://wiki-mcp.example.com/mcp"
+
+
+@respx.mock
+async def test_creates_federated_sign_in_app_and_stores_secret(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text(CFG.replace("  client_id: CLIENT1\n", f"  client_id: CLIENT1\n  sign_in_secret_file: {tmp_path}/signin\n"))
+    plan = load_plan(p)
+    respx.get(f"{API}/v1/mgmt/sso/idp/apps/load").mock(return_value=httpx.Response(200, json={"apps": [
+        {"id": "descope-default-oidc", "name": "OIDC default application", "appType": "oidc"}]}))
+    create = respx.post(f"{API}/v1/mgmt/sso/idp/app/oidc/create").mock(return_value=httpx.Response(200, json={"id": "SA1"}))
+    respx.get(f"{API}/v1/mgmt/sso/idp/app/secret").mock(return_value=httpx.Response(200, json={"cleartext": "f3d"}))
+    respx.get(f"{API}/v1/mgmt/sso/idp/app/load").mock(return_value=httpx.Response(200, json={
+        "id": "SA1", "oidcSettings": {"clientId": "FED1", "issuer": f"{API}/P1"}}))
+
+    from omnigent_descope.provision import ensure_sign_in_app
+    await ensure_sign_in_app(plan, DescopeClient("P1", "K"), "P1", API, apply=True)
+
+    body = json.loads(create.calls.last.request.content)
+    assert body["name"] == "Omnigent" and body["clientType"] == "confidential"
+    assert body["loginPageUrl"] == f"{API}/login/P1?flow=sign-up-or-in"
+    assert plan.sign_in == {"client_id": "FED1", "issuer": f"{API}/P1"}
+    sec = tmp_path / "signin"
+    assert sec.read_text().strip() == "f3d" and oct(sec.stat().st_mode & 0o777) == "0o600"
+    assert "f3d" not in " ".join(plan.actions)
+
+
+@respx.mock
+async def test_reuses_existing_federated_sign_in_app(plan):
+    respx.get(f"{API}/v1/mgmt/sso/idp/apps/load").mock(return_value=httpx.Response(200, json={"apps": [
+        {"id": "SA2", "name": "Omnigent", "appType": "oidc"}]}))
+    create = respx.post(f"{API}/v1/mgmt/sso/idp/app/oidc/create")
+    respx.get(f"{API}/v1/mgmt/sso/idp/app/load").mock(return_value=httpx.Response(200, json={
+        "id": "SA2", "oidcSettings": {"clientId": "FED2", "issuer": f"{API}/P1"}}))
+    from omnigent_descope.provision import ensure_sign_in_app
+    await ensure_sign_in_app(plan, DescopeClient("P1", "K"), "P1", API, apply=True)
+    assert not create.called and plan.sign_in["client_id"] == "FED2"
