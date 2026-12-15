@@ -1,201 +1,428 @@
+<div align="center">
+
 # Omnigent × Descope
 
-> **Sample app.** A reference integration, not a supported library. Omnigent's MCP registry
-> is a prototype, and some Descope behavior used here is not yet documented.
+**Descope as the agentic identity provider and credential manager for [Omnigent](https://omnigent.ai) agents**
 
-Descope as the **agentic identity provider** and **credential manager** for
-[Omnigent](https://omnigent.ai) agents.
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
+[![MCP](https://img.shields.io/badge/MCP-Streamable_HTTP-000000.svg)](https://modelcontextprotocol.io)
+[![Descope](https://img.shields.io/badge/Descope-Agentic_Identity_Hub-6C47FF.svg)](https://docs.descope.com/agentic-identity-hub)
 
-| Concern | How it works |
-|---|---|
-| Humans signing in to the Omnigent server | Descope Inbound App as Omnigent's OIDC IdP (`OMNIGENT_OIDC_*`) |
-| Agents authenticating to tools | Descope-issued JWT (Inbound App access token), verified against the project JWKS |
-| Third-party credentials (GitHub, Google, Slack, Jira…) | Descope **Connections** (Outbound Apps). Tokens stay in Descope; the gateway fetches and injects them per call |
-| User consent / connecting an app | Descope mints the consent URL (`/v1/mgmt/outbound/app/connect`, authorized by the user's own token) and the gateway hands it to the client as an **MCP URL elicitation** |
-| Registering MCP servers | `provision` creates Descope **MCP Resources** (linked to Connections) and writes Omnigent's **MCP registry** (`OMNIGENT_MCP_REGISTRY`) |
-| Shared org credentials | `level: tenant` connections resolved from the token's `dct` (current tenant) claim |
+[Overview](#overview) · [Architecture](#architecture) · [How it works](#how-it-works) · [Quickstart](#quickstart) · [Reference](#reference) · [Security](#security-model)
 
+</div>
+
+> [!NOTE]
+> **This is a sample app**: a reference integration, not a supported library. Omnigent's MCP
+> registry is a prototype, and some Descope behavior used here is not yet documented. Pin
+> versions and review before you use it in production.
+
+## Overview
+
+[Omnigent](https://omnigent.ai) is an open-source meta-harness that runs Claude Code, Codex,
+Cursor and custom agents behind one server, with policies, sandboxing and shared sessions.
+Agents built on it need two things that Omnigent doesn't provide on its own:
+
+1. **An identity**, for the people who sign in to Omnigent and for the agents that act for them.
+2. **Third-party credentials** (Google, GitHub, Slack, Jira…), held per user, refreshed, and kept
+   out of the model's context and the agent's sandbox.
+
+This sample makes Descope provide both.
+
+| Capability | How it works | Descope feature |
+| --- | --- | --- |
+| **Human sign-in** | Omnigent's built-in OIDC SSO points at Descope | [Inbound Apps](https://docs.descope.com/identity-federation/inbound-apps) |
+| **Agent identity** | Agents present a Descope-issued access token to the gateway, which checks it against the project's signing keys (JWKS) | Inbound Apps · [MCP Resources](https://docs.descope.com/agentic-identity-hub) |
+| **Credential management** | The gateway fetches each user's OAuth token from Descope on every call and attaches it to the third-party request. Agents never see it. | [Connections](https://docs.descope.com/agentic-identity-hub/core-components/connections) (Outbound Apps) |
+| **User consent** | Descope generates a consent link that the client shows to the user through [MCP URL elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) | Connections |
+| **Org-wide credentials** | Tenant-level connections shared by everyone in a tenant | Connections (tenant tokens) |
+| **Registration** | One command creates Descope MCP Resources and the Omnigent Inbound App, and writes Omnigent's MCP registry | Management API |
+
+## Architecture
+
+```mermaid
+flowchart TB
+    user(["👤 User"])
+
+    subgraph omni["Omnigent"]
+        direction LR
+        server["Omnigent server<br/>SSO · MCP registry"]
+        agent["Agent harness<br/>Claude Code · Codex · …"]
+    end
+
+    subgraph gw["omnigent-descope gateway (MCP)"]
+        mcp["/mcp<br/>list_connections · call_api · connect · disconnect"]
+    end
+
+    subgraph descope["Descope"]
+        direction LR
+        as["Authorization server<br/>Inbound Apps + MCP Resource"]
+        vault["Connections<br/>per-user token vault"]
+    end
+
+    apis[("Third-party APIs<br/>Google · GitHub · Slack · …")]
+
+    user -- "1 · sign in (OIDC)" --> server
+    server -- "OAuth 2.1 + PKCE" --> as
+    agent -- "2 · MCP + Descope JWT" --> mcp
+    mcp -- "3 · fetch user token<br/>(Management API)" --> vault
+    mcp -- "4 · call with provider token" --> apis
+    user -. "consent link<br/>(URL elicitation)" .-> vault
 ```
- Omnigent agent ──Bearer <Descope JWT>──▶ omnigent-descope gateway (MCP, /mcp)
-   (claude-sdk, codex, …)                  │ 1. verify JWT (JWKS, iss, exp, aud?)
-                                           │ 2. POST /v1/mgmt/outbound/app/user/token  ──▶ Descope
-                                           │    {appId, userId=sub, scopes}            ◀── access token
-                                           │ 3. call base_url + path with that token  ──▶ GitHub / Google / …
-                                           ◀ result (never the token)
+
+The gateway is a stateless [MCP](https://modelcontextprotocol.io) server. It stores no tokens.
+Descope keeps every third-party credential, and the gateway asks for one only at the moment it
+makes a call.
+
+## How it works
+
+### 1. People sign in to Omnigent with Descope
+
+Omnigent's built-in OIDC support is configured with a Descope Inbound App as the identity
+provider. `omnigent-descope oidc-env` prints the settings.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant O as Omnigent server
+    participant D as Descope (Inbound App)
+
+    U->>O: Open Omnigent
+    O->>D: Authorization request<br/>(openid email, PKCE S256)
+    D->>U: Descope login flow
+    U->>D: Authenticate (SSO, passkey, OTP…)
+    D->>O: Redirect to /auth/callback with code
+    O->>D: Exchange code (client secret + PKCE verifier)
+    D-->>O: id_token (iss, aud, email)
+    O->>O: Validate issuer, audience, signature, email
+    O-->>U: Signed in
 ```
 
-Omnigent never stores the third-party tokens, and neither do the agent's model or its
-sandbox. That matches Omnigent's own Omnibox approach, where the agent holds a
-placeholder and a proxy adds the real credential. Here, Descope plus the gateway
-plays that proxy role for remote APIs.
+> [!IMPORTANT]
+> Descope ID tokens don't include `auth_time`, and by default Omnigent's forced re-authentication
+> check requires it. Set `OMNIGENT_OIDC_REQUIRE_REAUTH=0`. Omnigent's docs describe the same
+> setting for other identity providers that omit `auth_time`.
 
-## Tools exposed to agents
+### 2. Agents get a Descope identity
 
-| Tool | Purpose |
-|---|---|
-| `list_connections` | Which connections exist and which the user has connected |
-| `call_api(connection, path, method, query, body, headers)` | Call the API as the user. `path` is relative and can't leave `base_url`. Agent-supplied `Authorization`/`Cookie` headers are dropped |
-| `connect(connection)` | Starts consent for a connection (URL elicitation) |
-| `disconnect(connection)` | Deletes the user's stored tokens in Descope |
+An agent calls the gateway with a Descope access token that names the user it acts for (`sub`).
+There are two ways to get that token.
 
-### Connecting apps: URL elicitation
+**Through Omnigent's MCP registry (recommended).** Omnigent acts as the OAuth client. Each user
+signs in to the "Descope Connections" service once, and Omnigent keeps their token encrypted
+(KMS or Vault) and refreshes it.
 
-If Descope has no token for the user, or the provider rejects the stored one (401):
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant O as Omnigent server
+    participant D as Descope authorization server
+    participant A as Agent harness
+    participant G as Gateway (/mcp)
 
-1. The gateway calls `POST /v1/mgmt/outbound/app/connect` with
-   `Authorization: Bearer <projectId>:<the agent's Descope access token>`, so the
-   connection is bound to that user. The body is `{appId, tenantId?, options: {redirectUrl, scopes}}`.
-2. If the MCP client declared `elicitation.url`, the tool call fails with
-   **`-32042 URLElicitationRequired`**, carrying the Descope-hosted consent URL and an
-   `elicitationId`. The client shows the link, and the user consents at the provider.
-   Descope then stores the tokens.
-3. Descope redirects to `<GATEWAY_PUBLIC_URL>/connect/done?eid=…`. That's a static
-   "you can close this tab" page, which also sends
-   `notifications/elicitation/complete` so the client can retry right away.
+    U->>O: Select "Descope Connections" in the launcher
+    O->>D: /authorize (client_id, PKCE,<br/>resource = gateway MCP URL)
+    D->>U: Login + consent
+    U->>D: Approve
+    D->>O: Redirect to /v1/connections/mcp-{id}/callback
+    O->>D: Exchange code for tokens
+    D-->>O: Access token (aud = gateway URL) + refresh token
+    O->>O: Store encrypted per workspace/user
+    A->>G: MCP request + Authorization: Bearer token
+    G->>G: Verify signature (JWKS), iss, exp, aud
+    G-->>A: Tool result
+```
 
-Clients without URL elicitation get Descope's Adaptive Connect shape in the tool
-result instead (`{"error": "connection_required", "requiresConnection": true,
-"connectionUrl": …}`). The agent relays the link and retries.
+**Ad hoc, for local agents.** `omnigent-descope login` runs the same OAuth flow from the
+terminal (local callback on port 8976). `omnigent-descope token` prints a fresh token for the
+agent YAML's `Authorization` header.
 
-## Setup
+If an MCP client calls the gateway without a token, it gets a `401` that points to the gateway's
+[RFC 9728](https://datatracker.ietf.org/doc/html/rfc9728) protected-resource metadata, which names
+Descope as the authorization server.
 
-### 1. Descope project
+### 3. Calling a third-party API
 
-1. **Outbound Apps** (Console → Connections): add one per provider (GitHub, Google,
-   Slack…). Note each app's ID and set its scopes.
-2. **Inbound App "Omnigent"** for human SSO. Redirect URI:
-   `https://<omnigent-domain>/auth/callback`.
-3. **Inbound App "Omnigent Agents"** for agent tokens. Redirect URI:
-   `http://127.0.0.1:8976/callback` (CLI login).
-4. **Management key** with permission to read Outbound App tokens.
+The agent never handles a provider token. It asks the gateway to make the call. The gateway gets
+the user's token from Descope Connections, which refreshes it when needed, and sends the request
+only to that connection's configured `https` base URL.
 
-### 2. Gateway
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as Agent harness
+    participant G as Gateway
+    participant D as Descope Management API
+    participant P as Provider API (e.g. Gmail)
+
+    A->>G: tools/call call_api<br/>{connection: "gmail", path: "/users/me/messages"}
+    G->>G: Verify bearer token → user = sub, tenant = dct
+    G->>G: Resolve path against base_url<br/>(no host change, drop agent auth headers)
+    G->>D: POST /v1/mgmt/outbound/app/user/token<br/>{appId, userId, scopes}
+    D-->>G: Valid access token (refreshed if needed)
+    G->>P: GET https://gmail.googleapis.com/gmail/v1/users/me/messages<br/>Authorization: Bearer provider token
+    P-->>G: 200 JSON
+    G-->>A: {status, body} (the token is never returned)
+```
+
+Tenant-level connections (`level: tenant`) work the same way, using
+`/v1/mgmt/outbound/app/tenant/token` and the token's current-tenant claim (`dct`).
+
+### 4. First-time connect with URL elicitation
+
+When Descope has no token for a user yet, or the provider rejects the stored one with a 401, the
+gateway asks Descope for a consent link. It authorizes that request with **the user's own
+access token**, so the new connection is tied to that user. The link reaches the user as an MCP
+URL elicitation.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant C as MCP client (Omnigent)
+    participant G as Gateway
+    participant D as Descope
+    participant P as Provider (Google)
+
+    C->>G: tools/call call_api {connection: "gmail"}
+    G->>D: Fetch user token
+    D-->>G: 404 no token
+    G->>D: POST /v1/mgmt/outbound/app/connect<br/>Bearer projectId:user access token<br/>{appId, options: {redirectUrl, scopes}}
+    D-->>G: {url: consent URL}
+    alt Client supports URL elicitation
+        G-->>C: JSON-RPC error -32042 URLElicitationRequired<br/>{url, elicitationId}
+        C->>U: "Authorize Gmail?" (opens URL)
+    else Client without URL elicitation
+        G-->>C: {error: "connection_required", connectionUrl}
+        C->>U: Agent shows the link
+    end
+    U->>D: Open consent URL
+    D->>P: OAuth authorization
+    U->>P: Grant access
+    P-->>D: Code → tokens (stored in Connections)
+    D->>G: Redirect to /connect/done?eid=…
+    G-->>C: notifications/elicitation/complete
+    C->>G: Retry tools/call → succeeds (step 3)
+```
+
+### 5. Provisioning Descope and Omnigent together
+
+`omnigent-descope provision` reads `connections.yaml` and sets up both sides. It runs as a dry
+run unless you pass `--apply`.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Dev as Developer
+    participant CLI as omnigent-descope provision
+    participant D as Descope Management API
+    participant F as Local files
+
+    Dev->>CLI: provision --apply
+    CLI->>D: GET /v1/mgmt/resources/load
+    loop each entry under resources
+        alt Resource with this URL exists
+            CLI->>D: POST /v1/mgmt/resource/update<br/>(keeps id, version and other settings)
+        else new
+            CLI->>D: POST /v1/mgmt/resource/create<br/>{type: mcp, uris, connectionsScopes}
+        end
+    end
+    CLI->>D: GET /v1/mgmt/thirdparty/apps/load
+    alt Inbound App "Omnigent" missing
+        CLI->>D: POST /v1/mgmt/thirdparty/app/create<br/>{approvedCallbackUrls}
+        D-->>CLI: {id, cleartext secret}
+        CLI->>F: Write secret to secret_file (0600)
+    end
+    CLI->>F: Write omnigent-registry.yaml<br/>(auth: oauth, client_id, resource)
+    Dev->>Dev: export OMNIGENT_MCP_REGISTRY=omnigent-registry.yaml
+```
+
+Each linked connection becomes a scope on the Resource, for example
+`connections:gmail` → `gmail:https://mail.google.com/`.
+
+## Quickstart
+
+### Prerequisites
+
+- Python 3.12+ and [uv](https://docs.astral.sh/uv/)
+- A Descope project with at least one [Outbound App](https://docs.descope.com/agentic-identity-hub/core-components/connections) (e.g. Google Calendar)
+- A Descope [management key](https://docs.descope.com/management/management-keys)
+- An [Omnigent](https://omnigent.ai/docs) server, for the SSO and registry flows
+
+### 1. Install
 
 ```bash
-uv tool install .            # or: pip install .
-cp .env.example .env && cp connections.example.yaml connections.yaml   # edit both
+git clone https://github.com/descope-sample-apps/omnigent-descope.git
+cd omnigent-descope
+uv venv && uv pip install -e '.[dev]'
+```
+
+### 2. Configure
+
+```bash
+cp .env.example .env
+cp connections.example.yaml connections.yaml   # or start from examples/google-workspace.yaml
+```
+
+Set `DESCOPE_PROJECT_ID` and `DESCOPE_MANAGEMENT_KEY` in `.env`, and point each connection's
+`app_id` at an Outbound App in your project. Then check the setup:
+
+```bash
 set -a; source .env; set +a
-omnigent-descope check       # discovery, JWKS, mgmt key, outbound app IDs
-omnigent-descope serve --host 0.0.0.0 --port 8787
+.venv/bin/omnigent-descope check
 ```
 
-Put it behind TLS and set `GATEWAY_PUBLIC_URL` to its public origin. The MCP endpoint
-is `$GATEWAY_PUBLIC_URL/mcp`, and its OAuth protected-resource metadata
-(RFC 9728) points MCP clients at the Descope Inbound App issuer.
+`check` confirms that Descope's discovery document and signing keys load, that the management
+key works, and that every `app_id` exists.
 
-### 3. Omnigent server login (SSO)
+### 3. Provision Descope and generate Omnigent's registry
 
 ```bash
-omnigent-descope oidc-env --domain agents.example.com >> deploy/docker/.env
+.venv/bin/omnigent-descope provision            # dry run: prints the plan
+.venv/bin/omnigent-descope provision --apply    # creates the Resource and Inbound App
 ```
 
-This sets `OMNIGENT_OIDC_ISSUER=https://api.descope.com/v1/apps/<project>`. Then fill in
-the Inbound App client ID and secret. **Note:** Descope id_tokens don't include
-`auth_time`, and Omnigent's forced re-authentication (`prompt=login`/`max_age`) fails
-closed without it. That's why the block sets `OMNIGENT_OIDC_REQUIRE_REAUTH=0`. Use
-Omnigent's `allowed_domains`/`admins` in `/data/config.yaml` for access control as usual.
-
-### 4. Register MCP servers in Descope + Omnigent's MCP registry
-
-Add `omnigent:` and `resources:` sections to the connections file (see
-`connections.example.yaml`, or `examples/google-workspace.yaml` for Google Calendar,
-Gmail and Docs), then:
+### 4. Run the gateway
 
 ```bash
-omnigent-descope provision                     # dry run: prints the plan, writes omnigent-registry.yaml
-omnigent-descope provision --apply             # create/update the Descope Resources
-export OMNIGENT_MCP_REGISTRY=$PWD/omnigent-registry.yaml   # on the Omnigent server
+.venv/bin/omnigent-descope serve --host 0.0.0.0 --port 8787
 ```
 
-For each resource this:
+### 5. Wire up Omnigent
 
-- **Creates or updates a Descope Resource.** It's `type: mcp`, matched by URL, so
-  re-running is safe, and `uris` holds the MCP URL (the token audience). It gets one
-  `connectionsScopes` entry per linked connection: `connections:github` →
-  `["<outboundAppId>:repo", …]`, or `<outboundAppId>:*` when the connection declares
-  no scopes. An update keeps the Resource's other settings (DCR, access policies,
-  permission scopes).
-- **Writes an Omnigent registry service** with `auth: oauth` pointing at the Descope
-  Inbound App authorization server:
-
-```yaml
-services:
-  - id: descope-connections
-    url: https://gateway.example.com/mcp
-    auth: oauth
-    tools: [list_connections, call_api, connect, disconnect]
-    oauth:
-      authorize_url: https://api.descope.com/oauth2/v1/apps/authorize
-      token_url: https://api.descope.com/oauth2/v1/apps/token
-      client_id: <Inbound App client ID>
-      scopes: [openid, offline_access, connections:github, connections:slack]
-      resource: https://gateway.example.com/mcp      # RFC 8707 -> aud
-      client_secret_env: DESCOPE_OMNIGENT_CLIENT_SECRET
-```
-
-If `omnigent.client_id` is left out, `provision` also finds the Inbound App named
-`omnigent.inbound_app_name` (default `Omnigent`) or creates it. A new app gets every
-redirect URI Omnigent needs (`/auth/callback` plus one registry callback per
-service), and its client secret goes to `omnigent.secret_file` (mode 0600), never
-to the terminal. The client ID is filled into the generated registry.
-
-Users then pick "Descope Connections" in Omnigent's launch picker. Omnigent runs the
-Descope OAuth sign-in once per user and keeps that user's Descope token, encrypted
-with KMS or Vault. The gateway turns it into third-party credentials on each call.
-Any other MCP server can be listed under `resources:` to get its own Descope
-Resource and registry entry, with no gateway involved.
-
-By default (`omnigent.issuer: project`) Omnigent signs users in against the
-project-level Inbound App authorization server (`https://api.descope.com/v1/apps/<project>`),
-with `resource` set to the MCP URL, so the gateway needs no issuer override. Set
-`issuer: resource` to use each Resource's own issuer
-(`/v1/apps/agentic/<project>/<resourceId>`) where that Descope feature is enabled.
-`provision` then reads each Resource's endpoints from discovery and prints the
-`DESCOPE_AUTH_ISSUER` for the gateway.
-Descope grants the `connections:*` scopes only when the project has an access policy
-for them; without one, sign-in fails with `invalid_scope`. Set
-`request_connection_scopes: false` on the resource until such a policy exists.
-
-Register `<public_url>/v1/connections/mcp-<id>/callback` (the generated file lists
-them) as a redirect URI on the Inbound App. On the gateway, set
-`DESCOPE_TOKEN_AUDIENCE=<resource url>` so it accepts only tokens minted for it, and
-optionally `GATEWAY_ENFORCE_CONNECTION_SCOPES=1`. With that set, a call to `github`
-also needs the `connections:github` scope in the token.
-
-### 5. Ad-hoc agents (without the registry)
+On the Omnigent server:
 
 ```bash
-omnigent-descope login                       # browser sign-in, PKCE
-export DESCOPE_AGENT_TOKEN=$(omnigent-descope token)   # refreshes automatically
-omnigent run examples/agents/descope-assistant.yaml
+# SSO with Descope
+.venv/bin/omnigent-descope oidc-env --domain agents.example.com >> deploy/docker/.env
+
+# MCP registry
+export OMNIGENT_MCP_REGISTRY=$PWD/omnigent-registry.yaml
+export DESCOPE_OMNIGENT_CLIENT_SECRET="$(cat .omnigent-descope/omnigent-client-secret)"
 ```
 
-The agent spec just adds the gateway as a remote MCP tool:
+Or, without the registry, add the gateway to an agent directly
+([`examples/agents/descope-assistant.yaml`](examples/agents/descope-assistant.yaml)):
 
 ```yaml
 tools:
   descope:
     type: mcp
-    url: https://gateway.example.com/mcp
+    url: http://localhost:8787/mcp
     headers:
       Authorization: Bearer ${DESCOPE_AGENT_TOKEN}
 ```
 
-Built-in launchers (`omni claude`, `omni codex`, …) can inherit the same server
-through `~/.omnigent/config.yaml` `mcp:` settings.
+```bash
+.venv/bin/omnigent-descope login
+export DESCOPE_AGENT_TOKEN=$(.venv/bin/omnigent-descope token)
+omnigent run examples/agents/descope-assistant.yaml
+```
 
-## Security notes
+## Reference
 
-- Agent tokens: signature from `https://api.descope.com/<project>/.well-known/jwks.json`,
-  `iss` must be the project's Inbound App or session issuer, `exp` is required, and
-  `aud` is checked when `DESCOPE_TOKEN_AUDIENCE` is set. Required scopes are
-  configurable (`GATEWAY_REQUIRED_SCOPES`).
-- Identity used for credential lookup is the token's `sub`, never a tool argument.
-- Upstream calls are restricted to the connection's `https` `base_url` prefix, with no
-  redirects followed. That stops a prompt-injected agent from sending a token to
-  another host.
-- Responses are capped (`GATEWAY_MAX_RESPONSE_BYTES`, default 100 KB).
-- The management key lives only on the gateway.
+### MCP tools
+
+| Tool | Description |
+| --- | --- |
+| `list_connections` | Lists the configured connections and whether the user has connected each one |
+| `call_api(connection, path, method, query, body, headers)` | Calls the provider API as the user. `path` is relative to the connection's `base_url`. Any `Authorization`, `Cookie` or API-key headers the agent sends are dropped. |
+| `connect(connection)` | Starts consent for a connection (URL elicitation) |
+| `disconnect(connection)` | Deletes the user's stored tokens in Descope |
+
+### CLI
+
+| Command | Purpose |
+| --- | --- |
+| `omnigent-descope serve` | Run the MCP gateway |
+| `omnigent-descope check` | Check discovery, signing keys, the management key, and Outbound App IDs |
+| `omnigent-descope provision [--apply]` | Create or update Descope Resources and the Inbound App, and write Omnigent's registry |
+| `omnigent-descope oidc-env --domain …` | Print Omnigent's SSO settings for Descope |
+| `omnigent-descope login` / `token` | Sign an agent in from the terminal, and print a fresh access token |
+
+### Gateway environment
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `DESCOPE_PROJECT_ID` | ✅ | Descope project ID |
+| `DESCOPE_MANAGEMENT_KEY` | ✅ | Management key with permission to read Outbound App tokens |
+| `GATEWAY_PUBLIC_URL` | | Public URL of the gateway (default `http://localhost:8787`) |
+| `CONNECTIONS_FILE` | | Path to the connections YAML (default `connections.yaml`) |
+| `DESCOPE_TOKEN_AUDIENCE` | | Reject tokens whose `aud` isn't this value. Set it to the Resource URL. |
+| `DESCOPE_AUTH_ISSUER` | | The Resource's own issuer, when per-Resource issuers are enabled |
+| `DESCOPE_TOKEN_ISSUERS` | | Comma-separated list of accepted `iss` values, replacing the defaults |
+| `GATEWAY_REQUIRED_SCOPES` | | Scopes every token must have |
+| `GATEWAY_ENFORCE_CONNECTION_SCOPES` | | Require the `connections:<name>` scope for each call |
+| `GATEWAY_MAX_RESPONSE_BYTES` | | Maximum response size returned to the agent (default 100000) |
+
+### `connections.yaml`
+
+```yaml
+connections:
+  gmail:
+    app_id: gmail                       # Descope Outbound App ID
+    base_url: https://gmail.googleapis.com/gmail/v1
+    scopes: [https://mail.google.com/]
+    level: user                         # or tenant
+    default_headers: {}
+
+omnigent:                               # used by `provision`
+  public_url: https://agents.example.com
+  issuer: project                       # or resource (per-Resource issuer)
+  client_secret_env: DESCOPE_OMNIGENT_CLIENT_SECRET
+  scopes: [openid, offline_access]
+
+resources:
+  descope-connections:                  # Omnigent registry service ID
+    title: Descope Connections
+    url: https://gateway.example.com/mcp
+    connections: [gmail]
+    request_connection_scopes: true     # needs a Descope access policy (see below)
+```
+
+## Security model
+
+- **The agent never sees a provider token.** Tokens go from Descope to the gateway to the provider
+  API, and responses are returned without them.
+- **The user comes from the token, not from tool input.** The user whose credentials are used is
+  always the verified token's `sub` (and `dct` for tenants).
+- **Upstream calls stay on the configured host.** Paths are resolved against the connection's
+  `https` base URL, absolute or host-changing paths are rejected, and redirects aren't followed.
+  A prompt-injected agent can't send a token anywhere else.
+- **Tokens are fully checked.** The gateway verifies the signature against the project's JWKS,
+  requires a trusted `iss` and an `exp`, and checks `aud` and scopes when configured.
+- **Users consent once per app.** Consent links are created with the user's own token, so a
+  connection can't be bound to anyone else.
+- **Secrets stay on the server side.** The management key lives only on the gateway. The Inbound
+  App secret is written to a 0600 file and never printed.
+
+## Limitations
+
+- **`connections:*` scopes need a Descope access policy.** Without one, Descope rejects them with
+  `invalid_scope`. Set `request_connection_scopes: false` until a policy grants them.
+- **Per-Resource issuers** (`issuer: resource`) depend on a Descope feature that may not be
+  enabled in your project. The default, `issuer: project`, works everywhere.
+- **Omnigent's MCP registry is a prototype**, and URL elicitation needs a client that declares
+  `elicitation.url`.
+
+## Project structure
+
+```text
+src/omnigent_descope/
+├── gateway.py       # MCP server: tools, URL elicitation, /connect/done
+├── auth.py          # Descope JWT verification (JWKS)
+├── descope_api.py   # Connections, Resources and Inbound Apps API client
+├── provision.py     # Descope Resources → Omnigent MCP registry
+├── config.py        # Settings and connections.yaml
+└── cli.py           # serve, check, provision, oidc-env, login, token
+examples/
+├── google-workspace.yaml          # Calendar, Gmail, Docs
+└── agents/descope-assistant.yaml  # Omnigent agent using the gateway
+deploy/omnigent-server.env.example # Omnigent SSO settings
+```
 
 ## Development
 
@@ -203,3 +430,7 @@ through `~/.omnigent/config.yaml` `mcp:` settings.
 uv venv && uv pip install -e '.[dev]'
 .venv/bin/pytest
 ```
+
+## License
+
+[Apache-2.0](LICENSE)
