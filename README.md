@@ -100,6 +100,10 @@ sequenceDiagram
     O-->>U: Signed in
 ```
 
+The agentic client must allow the `email` scope (and optionally `profile`), because Omnigent
+asks for `openid email profile` and identifies users by the `email` claim. `provision` sets
+these scopes when it creates the client.
+
 > [!IMPORTANT]
 > Descope ID tokens don't include `auth_time`, and by default Omnigent's forced re-authentication
 > check requires it. Set `OMNIGENT_OIDC_REQUIRE_REAUTH=0`. Omnigent's docs describe the same

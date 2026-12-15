@@ -122,6 +122,7 @@ async def test_creates_agentic_client_and_stores_secret(tmp_path, monkeypatch):
     body = json.loads(create.calls.last.request.content)
     assert body["name"] == "Omnigent"
     assert body["loginPageUrl"] == f"{API}/login/P1?flow=inbound-apps-user-consent"
+    assert [sc["name"] for sc in body["attributesScopes"]] == ["email", "profile"]
     assert body["approvedCallbackUrls"] == [
         "https://agents.example.com/auth/callback",
         "https://agents.example.com/v1/connections/mcp-descope-connections/callback",

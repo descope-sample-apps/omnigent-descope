@@ -202,6 +202,13 @@ def callback_urls(plan: Plan) -> list[str]:
     return [f"{base}/auth/callback", *(f"{base}/v1/connections/mcp-{r.id}/callback" for r in plan.resources)]
 
 
+# Omnigent's OIDC login asks for "openid email profile" and needs the email claim.
+SSO_ATTRIBUTE_SCOPES = [
+    {"name": "email", "description": "Your email address", "optional": False, "values": ["email"]},
+    {"name": "profile", "description": "Your name and picture", "optional": True, "values": ["name", "picture"]},
+]
+
+
 def agentic_client_body(plan: Plan, project_id: str, auth_base: str) -> dict:
     om = plan.omnigent
     return {
@@ -209,6 +216,7 @@ def agentic_client_body(plan: Plan, project_id: str, auth_base: str) -> dict:
         "description": "Omnigent server: SSO login and MCP registry OAuth client",
         "loginPageUrl": om.login_page_url or f"{auth_base}/login/{project_id}?flow=inbound-apps-user-consent",
         "approvedCallbackUrls": callback_urls(plan),
+        "attributesScopes": SSO_ATTRIBUTE_SCOPES,
     }
 
 
@@ -232,6 +240,9 @@ async def ensure_agentic_client(plan: Plan, client: DescopeClient, project_id: s
         missing = [u for u in callback_urls(plan) if u not in (app.get("approvedCallbackUrls") or [])]
         plan.omnigent = replace(om, client_id=app.get("clientId") or "")
         note = f"; add these redirect URIs to it in the Console: {missing}" if missing else ""
+        have = {sc.get("name") for sc in app.get("attributesScopes") or []}
+        if "email" not in have:
+            note += "; allow the 'email' scope on it (Omnigent sign-in needs the email claim)"
         plan.actions.append(f"use existing agentic client {om.client_name!r} ({app.get('id')}){note}")
         return
     body = agentic_client_body(plan, project_id, auth_base)

@@ -167,6 +167,7 @@ OMNIGENT_OIDC_ISSUER={issuer}
 OMNIGENT_OIDC_CLIENT_ID=<Descope agentic client ID>
 OMNIGENT_OIDC_CLIENT_SECRET=<Descope agentic client secret>
 OMNIGENT_OIDC_TOKEN_ENDPOINT_AUTH_METHOD=client_secret_post
+# The agentic client must allow the email scope: Omnigent requests "openid email profile".
 # Descope id_tokens do not carry auth_time, which Omnigent's forced re-auth requires.
 OMNIGENT_OIDC_REQUIRE_REAUTH=0
 # Register this redirect URI on the agentic client:
