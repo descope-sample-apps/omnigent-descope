@@ -172,7 +172,7 @@ class DescopeClient:
 
     async def update_resource(self, resource: dict) -> dict:
         """Replaces the whole resource; `resource` must carry `id` and the loaded `version`."""
-        return (await self._request("POST", "/v1/mgmt/resource/update", json=resource)).get("resource") or {}
+        return (await self._request("POST", "/v1/mgmt/resource/update", json={"resource": resource})).get("resource") or {}
 
     # ---- Agentic clients (OAuth clients such as the Omnigent server)
     async def list_agentic_clients(self) -> list[dict]:
@@ -186,6 +186,24 @@ class DescopeClient:
     async def load_agentic_client(self, app_id: str) -> dict:
         data = await self._request("GET", "/v1/mgmt/thirdparty/app/load", params={"id": app_id})
         return data.get("app") or data
+
+    # ---- Roles and access policies (which users' agents may get which scopes)
+    async def list_roles(self) -> list[dict]:
+        return list((await self._request("GET", "/v1/mgmt/role/all")).get("roles") or [])
+
+    async def create_role(self, name: str, description: str = "") -> None:
+        await self._request("POST", "/v1/mgmt/role/create", json={"name": name, "description": description})
+
+    async def search_policy_rules(self) -> list[dict]:
+        data = await self._request("POST", "/v1/mgmt/policies/rule/search", json={})
+        return list(data.get("policyRules") or [])
+
+    async def create_policy_rule(self, rule: dict) -> dict:
+        return (await self._request("POST", "/v1/mgmt/policies/rule/create", json={"policyRule": rule})).get("policyRule") or {}
+
+    async def update_policy_rule(self, rule: dict) -> dict:
+        """Replaces the whole rule; `rule` must carry `id` and the loaded `version`."""
+        return (await self._request("POST", "/v1/mgmt/policies/rule/update", json={"policyRule": rule})).get("policyRule") or {}
 
     # ---- Federated Apps (OIDC sign-in apps, e.g. employee sign-in to Omnigent)
     async def list_federated_apps(self) -> list[dict]:

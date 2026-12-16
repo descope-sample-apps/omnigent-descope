@@ -37,7 +37,9 @@ class DescopeTokenVerifier:
 
     def __init__(self, settings: Settings, jwks_client: jwt.PyJWKClient | None = None):
         self._s = settings
-        self._jwks = jwks_client or jwt.PyJWKClient(settings.jwks_uri, cache_keys=True, lifespan=600)
+        # Descope's edge refuses Python's default urllib User-Agent (403), so send our own.
+        self._jwks = jwks_client or jwt.PyJWKClient(
+            settings.jwks_uri, cache_keys=True, lifespan=600, headers={"User-Agent": "omnigent-descope"})
 
     def decode(self, token: str) -> dict:
         key = self._jwks.get_signing_key_from_jwt(token).key

@@ -310,3 +310,10 @@ async def test_gateway_accepts_and_advertises_resource_issuer(settings):
     with TestClient(g.app(), base_url="https://gw.example.com") as c:
         meta = c.get("/.well-known/oauth-protected-resource/mcp").json()
     assert meta["authorization_servers"][0].rstrip("/") == iss
+
+
+def test_jwks_client_sends_its_own_user_agent(settings):
+    # Descope's edge returns 403 to Python's default urllib User-Agent.
+    from omnigent_descope.auth import DescopeTokenVerifier
+    v = DescopeTokenVerifier(settings)
+    assert v._jwks.headers.get("User-Agent") == "omnigent-descope"

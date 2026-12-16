@@ -4,6 +4,10 @@ It accepts only Descope access tokens (checked against your project's signing
 keys), publishes protected-resource metadata so MCP clients know to sign in with
 Descope, and knows which user is calling from the token.
 
+Each tool checks a scope: handbook:read to read, handbook:write to edit. Descope's
+access rules decide which of those a user's agent gets, based on the user's roles,
+so an agent can never do more than the person it acts for.
+
 Run:
     DESCOPE_PROJECT_ID=P... python examples/internal-mcp-server/server.py
 
@@ -47,31 +51,41 @@ def build(project_id: str, public_url: str, audience: str | None = None, jwks_cl
         auth=AuthSettings(issuer_url=settings.issuer, resource_server_url=settings.mcp_url),
     )
 
-    def user() -> dict:
+    def user(scope: str | None = None) -> dict:
         tok = get_access_token()
         if tok is None or not tok.subject:
             raise ToolError("unauthenticated")
-        return {"user_id": tok.subject, "tenant": tenant_of(tok.claims or {}), "email": (tok.claims or {}).get("email")}
+        if scope and scope not in tok.scopes:
+            raise ToolError(f"missing scope {scope}: your Descope roles don't allow this agent to do that")
+        return {"user_id": tok.subject, "tenant": tenant_of(tok.claims or {}),
+                "email": (tok.claims or {}).get("email"), "scopes": sorted(tok.scopes)}
 
     @mcp.tool()
     def whoami() -> dict:
-        """The Descope user this call is made for."""
+        """The Descope user this call is made for, and the scopes this agent was granted."""
         return user()
 
     @mcp.tool()
     def search_pages(query: str) -> list[str]:
         """Search the handbook. Returns matching page names."""
-        user()
+        user("handbook:read")
         q = query.lower()
         return [name for name, text in PAGES.items() if q in name or q in text.lower()]
 
     @mcp.tool()
     def get_page(name: str) -> str:
         """Read a handbook page by name."""
-        user()
+        user("handbook:read")
         if name not in PAGES:
             raise ToolError(f"no page named {name!r}")
         return PAGES[name]
+
+    @mcp.tool()
+    def edit_page(name: str, text: str) -> str:
+        """Create or replace a handbook page. Needs handbook:write."""
+        caller = user("handbook:write")
+        PAGES[name] = text
+        return f"saved {name!r} for {caller['email'] or caller['user_id']}"
 
     return mcp
 

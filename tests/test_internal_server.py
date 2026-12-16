@@ -47,7 +47,8 @@ def test_tools_know_the_calling_user():
         r = _call(c, make_token(sub="U42", dct="T7"), "tools/call", {"name": "whoami", "arguments": {}})
         assert r.status_code == 200, r.text
         assert "U42" in r.text and "T7" in r.text
-        r = _call(c, make_token(), "tools/call", {"name": "search_pages", "arguments": {"query": "expenses"}})
+        r = _call(c, make_token(scope="handbook:read"), "tools/call",
+                  {"name": "search_pages", "arguments": {"query": "expenses"}})
         assert "expenses" in r.text
 
 
@@ -57,3 +58,17 @@ def test_rejects_wrong_issuer_and_wrong_audience():
     with _client(audience=f"{URL}/mcp") as c:
         assert _call(c, make_token(aud="https://other.example.com/mcp"), "tools/list").status_code == 401
         assert _call(c, make_token(aud=f"{URL}/mcp"), "tools/list").status_code == 200
+
+
+def test_agent_is_limited_to_the_scopes_its_user_could_grant():
+    edit = {"name": "edit_page", "arguments": {"name": "faq", "text": "Ask in #help."}}
+    with _client() as c:
+        reader = make_token(sub="BOB", scope="handbook:read")
+        assert "30 days" in _call(c, reader, "tools/call", {"name": "get_page", "arguments": {"name": "expenses"}}).text
+        r = _call(c, reader, "tools/call", edit)
+        assert '"isError":true' in r.text.replace(" ", "") and "missing scope handbook:write" in r.text
+        editor = make_token(sub="ALICE", scope="handbook:read handbook:write")
+        r = _call(c, editor, "tools/call", edit)
+        assert "saved 'faq'" in r.text
+        r = _call(c, make_token(scope="openid"), "tools/call", {"name": "search_pages", "arguments": {"query": "x"}})
+        assert "missing scope handbook:read" in r.text

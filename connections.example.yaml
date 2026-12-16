@@ -50,4 +50,11 @@ resources:
   internal-handbook:                               # your own MCP server, protected by Descope
     title: Company Handbook                        # (examples/internal-mcp-server)
     url: https://handbook-mcp.example.com/mcp      # its own Resource and token audience
-    tools: [whoami, search_pages, get_page]
+    tools: [whoami, search_pages, get_page, edit_page]
+    scopes:                                        # defined on its Resource; Omnigent asks for all
+      handbook:read: Read handbook pages
+      handbook:write: Edit handbook pages
+    access:                                        # Descope access rules, first match wins:
+      - roles: [Handbook Editor]                   #   editors' agents can read and edit
+        scopes: [handbook:read, handbook:write]
+      - scopes: [handbook:read]                    #   everyone else's agents can only read

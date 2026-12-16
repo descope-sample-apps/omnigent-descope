@@ -44,9 +44,21 @@ class ResourceSpec:
     extra_scopes: tuple[str, ...] = ()
     allowed_users: tuple[str, ...] = ()
     timeout: int | None = None
+    # Scopes defined on the Resource ({name: description}); Omnigent requests all of them and
+    # Descope's access rules decide which each user's agent actually gets.
+    scopes: dict[str, str] = field(default_factory=dict)
+    access: tuple["AccessRule", ...] = ()
     # Request connections:<name> scopes at sign-in. Descope only grants scopes defined on a
     # Resource when the project has an access policy for them (else: invalid_scope).
     request_connection_scopes: bool = True
+
+
+@dataclass(frozen=True)
+class AccessRule:
+    """One Descope policy rule for a Resource: users with any of `roles` (or anyone, if empty)
+    get at most `scopes`. Rules are evaluated in order; the first match wins."""
+    scopes: tuple[str, ...]
+    roles: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -122,6 +134,16 @@ def load_plan(path: str | Path) -> Plan:
             if name not in conns:
                 raise ConfigError(f"resource {rid!r} links unknown connection {name!r}")
         tools = tuple(r.get("tools") or GATEWAY_TOOLS)
+        raw_scopes = r.get("scopes") or ()
+        defined = {str(k): str(v or k) for k, v in raw_scopes.items()} if isinstance(raw_scopes, dict) else {}
+        access = []
+        for i, a in enumerate(r.get("access") or ()):
+            rule = AccessRule(scopes=tuple(a.get("scopes") or ()), roles=tuple(a.get("roles") or ()))
+            unknown = [sc for sc in rule.scopes if sc not in defined]
+            if not rule.scopes or unknown:
+                raise ConfigError(f"resource {rid!r} access rule {i + 1}: scopes must be listed under 'scopes' "
+                                  f"(unknown: {unknown or 'none given'})")
+            access.append(rule)
         specs.append(ResourceSpec(
             id=str(rid),
             url=str(r["url"]),
@@ -129,7 +151,9 @@ def load_plan(path: str | Path) -> Plan:
             description=str(r.get("description", "")),
             tools=tools,
             connections=linked,
-            extra_scopes=tuple(r.get("scopes") or ()),
+            extra_scopes=tuple(raw_scopes),
+            scopes=defined,
+            access=tuple(access),
             allowed_users=tuple(r.get("allowed_users") or ()),
             timeout=r.get("timeout"),
             request_connection_scopes=bool(r.get("request_connection_scopes", True)),
@@ -158,6 +182,10 @@ def resource_body(spec: ResourceSpec, conns: dict[str, Connection], existing: di
         body.pop(k, None)
     scopes = dict(body.get("scopes") or {})
     scopes["connectionsScopes"] = connections_scopes(spec, conns)
+    if spec.scopes:
+        scopes["permissionsScopes"] = [
+            {"name": n, "description": d, "optional": True} for n, d in spec.scopes.items()
+        ]
     body.update({
         "name": spec.title,
         "description": spec.description,
@@ -344,9 +372,63 @@ async def provision(plan: Plan, client: DescopeClient, apply: bool) -> list[dict
         body = resource_body(spec, plan.connections, current)
         verb = "update" if current else "create"
         plan.actions.append(f"{verb} Descope MCP Resource {spec.title!r} ({spec.url}) "
-                            f"with scopes {[s['name'] for s in body['scopes']['connectionsScopes']]}")
+                            f"with scopes {[s['name'] for k in ('permissionsScopes', 'connectionsScopes') for s in body['scopes'].get(k) or []]}")
         if not apply:
             results.append(body)
+            plan.actions.extend(f"create or update access rule {access_rule_name(spec, i)!r}: "
+                                f"{' or '.join(r.roles) or 'everyone else'} -> {', '.join(r.scopes)}"
+                                for i, r in enumerate(spec.access))
             continue
-        results.append(await (client.update_resource(body) if current else client.create_resource(body)))
+        saved = await (client.update_resource(body) if current else client.create_resource(body))
+        results.append(saved)
+        if spec.access:
+            await ensure_access_rules(plan, client, spec, saved.get("id") or (current or {}).get("id"))
     return results
+
+
+def access_rule_name(spec: ResourceSpec, index: int) -> str:
+    return f"{spec.title} #{index + 1} (omnigent-descope {spec.id})"
+
+
+def policy_rule_body(spec: ResourceSpec, resource_id: str, rule: AccessRule, index: int,
+                     role_ids: dict[str, str]) -> dict:
+    """A Descope "user access" permit rule: matching users' agents get at most rule.scopes."""
+    who = " or ".join(rule.roles) if rule.roles else "everyone else"
+    body: dict[str, Any] = {
+        "name": access_rule_name(spec, index),
+        "description": f"{who}: {', '.join(rule.scopes)}",
+        "enabled": True,
+        "ruleFamily": "resource_access",
+        "actionKinds": ["user_access"],
+        "effect": "permit",
+        "principalType": "any",
+        "resourceTargets": [{"type": "mcp", "ids": [resource_id]}],
+        "grants": [{"scopes": list(rule.scopes)}],
+        "conditions": [],
+    }
+    if rule.roles:
+        body["conditions"] = [{"key": "user.roles", "operator": "in", "value": [role_ids[r] for r in rule.roles]}]
+    return body
+
+
+async def ensure_access_rules(plan: Plan, client: DescopeClient, spec: ResourceSpec, resource_id: str | None) -> None:
+    """Create the roles and policy rules behind spec.access (in order, so the first match wins)."""
+    if not resource_id:
+        raise ConfigError(f"Descope did not return an id for Resource {spec.title!r}")
+    roles = {r["name"]: r["id"] for r in await client.list_roles()}
+    for name in dict.fromkeys(r for rule in spec.access for r in rule.roles):
+        if name not in roles:
+            await client.create_role(name, f"Created by omnigent-descope for {spec.title}")
+            plan.actions.append(f"create role {name!r}")
+    if any(r not in roles for rule in spec.access for r in rule.roles):
+        roles = {r["name"]: r["id"] for r in await client.list_roles()}
+    existing = {r.get("name"): r for r in await client.search_policy_rules()}
+    for i, rule in enumerate(spec.access):
+        body = policy_rule_body(spec, resource_id, rule, i, roles)
+        current = existing.get(body["name"])
+        if current:
+            body.update(id=current["id"], version=current.get("version"))
+            await client.update_policy_rule(body)
+        else:
+            await client.create_policy_rule(body)
+        plan.actions.append(f"{'update' if current else 'create'} access rule {body['name']!r}: {body['description']}")

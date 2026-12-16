@@ -69,7 +69,7 @@ async def test_apply_creates_and_updates_by_uri(plan):
     await provision(plan, DescopeClient("P1", "K"), apply=True)
 
     assert json.loads(create.calls.last.request.content)["name"] == "Descope Connections"
-    upd = json.loads(update.calls.last.request.content)
+    upd = json.loads(update.calls.last.request.content)["resource"]
     # update keeps id/version and unrelated settings, replaces what we own
     assert upd["id"] == "R1" and upd["version"] == 7 and upd["userAccess"] == "allow"
     assert upd["name"] == "crm" and "createdTime" not in upd
@@ -261,3 +261,64 @@ async def test_reuses_existing_federated_sign_in_app(plan):
     from omnigent_descope.provision import ensure_sign_in_app
     await ensure_sign_in_app(plan, DescopeClient("P1", "K"), "P1", API, apply=True)
     assert not create.called and plan.sign_in["client_id"] == "FED2"
+
+
+ACCESS_CFG = """
+connections:
+  github: {app_id: gh, base_url: https://api.github.com}
+omnigent:
+  public_url: https://agents.example.com
+  client_id: CLIENT1
+resources:
+  handbook:
+    title: Company Handbook
+    url: https://handbook.example.com/mcp
+    scopes:
+      handbook:read: Read handbook pages
+      handbook:write: Edit handbook pages
+    access:
+      - roles: [Handbook Editor]
+        scopes: [handbook:read, handbook:write]
+      - scopes: [handbook:read]
+"""
+
+
+@respx.mock
+async def test_access_rules_create_role_scopes_and_policy_rules(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text(ACCESS_CFG)
+    plan = load_plan(p)
+    respx.get(f"{API}/v1/mgmt/resources/load").mock(return_value=httpx.Response(200, json={"resources": []}))
+    res = respx.post(f"{API}/v1/mgmt/resource/create").mock(
+        return_value=httpx.Response(200, json={"resource": {"id": "RS9"}}))
+    respx.get(f"{API}/v1/mgmt/role/all").mock(side_effect=[
+        httpx.Response(200, json={"roles": [{"name": "Tenant Admin", "id": "R0"}]}),
+        httpx.Response(200, json={"roles": [{"name": "Handbook Editor", "id": "R1"}]})])
+    role = respx.post(f"{API}/v1/mgmt/role/create").mock(return_value=httpx.Response(200, json={}))
+    respx.post(f"{API}/v1/mgmt/policies/rule/search").mock(return_value=httpx.Response(200, json={"policyRules": [
+        {"id": "PR2", "version": "3", "name": "Company Handbook #2 (omnigent-descope handbook)"}]}))
+    create = respx.post(f"{API}/v1/mgmt/policies/rule/create").mock(return_value=httpx.Response(200, json={}))
+    update = respx.post(f"{API}/v1/mgmt/policies/rule/update").mock(return_value=httpx.Response(200, json={}))
+
+    await provision(plan, DescopeClient("P1", "K"), apply=True)
+
+    perms = json.loads(res.calls.last.request.content)["scopes"]["permissionsScopes"]
+    assert [s["name"] for s in perms] == ["handbook:read", "handbook:write"]
+    assert json.loads(role.calls.last.request.content)["name"] == "Handbook Editor"
+    editors = json.loads(create.calls.last.request.content)["policyRule"]
+    assert editors["effect"] == "permit" and editors["actionKinds"] == ["user_access"]
+    assert editors["resourceTargets"] == [{"type": "mcp", "ids": ["RS9"]}]
+    assert editors["grants"] == [{"scopes": ["handbook:read", "handbook:write"]}]
+    assert editors["conditions"] == [{"key": "user.roles", "operator": "in", "value": ["R1"]}]
+    everyone = json.loads(update.calls.last.request.content)["policyRule"]
+    assert everyone["id"] == "PR2" and everyone["version"] == "3"
+    assert everyone["grants"] == [{"scopes": ["handbook:read"]}] and everyone["conditions"] == []
+    svc = yaml.safe_load(render_registry(plan, API))["services"][0]
+    assert svc["oauth"]["scopes"][-2:] == ["handbook:read", "handbook:write"]
+
+
+def test_access_rule_with_undefined_scope_is_rejected(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text(ACCESS_CFG.replace("scopes: [handbook:read]\n", "scopes: [handbook:admin]\n"))
+    with pytest.raises(ConfigError, match="handbook:admin"):
+        load_plan(p)
