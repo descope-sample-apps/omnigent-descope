@@ -8,3 +8,6 @@ connections.yaml
 
 # Project-specific files (real project/client IDs)
 examples/indeed-demo*
+
+# Deploy secrets
+deploy/gateway.env

@@ -1,0 +1,15 @@
+# Runs the omnigent-descope gateway. Put it behind your HTTPS reverse proxy or load
+# balancer at GATEWAY_PUBLIC_URL; Omnigent's server and users' browsers both reach it there.
+#
+#   cp deploy/gateway.env.example deploy/gateway.env   # fill in
+#   docker compose -f deploy/docker-compose.yml up -d
+services:
+  omnigent-descope:
+    build: ..
+    image: omnigent-descope:latest
+    restart: unless-stopped
+    env_file: gateway.env
+    volumes:
+      - ../connections.yaml:/config/connections.yaml:ro
+    ports:
+      - "127.0.0.1:8787:8787"   # published on loopback only; your proxy terminates TLS

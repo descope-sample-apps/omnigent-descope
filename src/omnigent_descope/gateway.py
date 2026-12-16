@@ -2,7 +2,7 @@
 
 * Agents authenticate with a Descope-issued JWT (agentic client access token or
   session token). The `sub` claim is the Descope user the agent acts for.
-* Third-party OAuth tokens live in Descope Outbound Apps ("Connections").
+* Third-party OAuth tokens live in Descope Connections.
   The gateway fetches them server-side per call and injects them into the
   upstream request, so agents (and Omnigent) never see raw credentials.
 * When a user has not connected an app yet, the gateway asks Descope for a

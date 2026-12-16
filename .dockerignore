@@ -1,0 +1,9 @@
+.venv
+.git
+.env
+.omnigent-descope
+connections.yaml
+examples/indeed-demo*
+**/__pycache__
+.pytest_cache
+tests

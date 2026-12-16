@@ -4,7 +4,7 @@ For every entry under `resources:` in the connections file this:
 
 1. Creates (or updates, matched by URL) a Descope Resource of type `mcp` whose
    `uris` is the MCP server URL, with one `connectionsScopes` entry per linked
-   connection (`connections:<name>` -> `<outboundAppId>:<scope>` values).
+   connection (`connections:<name>` -> `<connectionId>:<scope>` values).
 2. Emits an Omnigent `OMNIGENT_MCP_REGISTRY` service using `auth: oauth` against
    the Descope agentic client authorization server, with `resource` set to the MCP
    URL so Descope issues tokens whose `aud` is that server.
@@ -44,9 +44,21 @@ class ResourceSpec:
     extra_scopes: tuple[str, ...] = ()
     allowed_users: tuple[str, ...] = ()
     timeout: int | None = None
+    # Scopes defined on the Resource ({name: description}); Omnigent requests all of them and
+    # Descope's access rules decide which each user's agent actually gets.
+    scopes: dict[str, str] = field(default_factory=dict)
+    access: tuple["AccessRule", ...] = ()
     # Request connections:<name> scopes at sign-in. Descope only grants scopes defined on a
     # Resource when the project has an access policy for them (else: invalid_scope).
     request_connection_scopes: bool = True
+
+
+@dataclass(frozen=True)
+class AccessRule:
+    """One Descope policy rule for a Resource: users with any of `roles` (or anyone, if empty)
+    get at most `scopes`. Rules are evaluated in order; the first match wins."""
+    scopes: tuple[str, ...]
+    roles: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -58,6 +70,9 @@ class OmnigentSettings:
     client_name: str = "Omnigent"
     login_page_url: str | None = None
     secret_file: str = ".omnigent-descope/omnigent-client-secret"
+    # Employee sign-in to Omnigent uses a Descope Federated App (OIDC), not the agentic client.
+    sign_in_app_name: str = "Omnigent"
+    sign_in_secret_file: str = ".omnigent-descope/omnigent-sign-in-secret"
     # "project": sign in against the project-level agentic client authorization server
     # (https://api.descope.com/v1/apps/<project>). "resource": use each Resource's own
     # issuer (/v1/apps/agentic/<project>/<resourceId>), which needs that feature enabled.
@@ -84,6 +99,7 @@ class Plan:
     connections: dict[str, Connection]
     actions: list[str] = field(default_factory=list)
     auth_servers: dict[str, AuthServer] = field(default_factory=dict)  # by ResourceSpec.id
+    sign_in: dict[str, str] = field(default_factory=dict)  # Federated App: client_id, issuer
 
 
 def load_plan(path: str | Path) -> Plan:
@@ -101,6 +117,8 @@ def load_plan(path: str | Path) -> Plan:
         login_page_url=om.get("login_page_url"),
         secret_file=str(om.get("secret_file") or ".omnigent-descope/omnigent-client-secret"),
         issuer=str(om.get("issuer") or "project"),
+        sign_in_app_name=str(om.get("sign_in_app_name") or "Omnigent"),
+        sign_in_secret_file=str(om.get("sign_in_secret_file") or ".omnigent-descope/omnigent-sign-in-secret"),
     )
     if omnigent.issuer not in ("project", "resource"):
         raise ConfigError("omnigent.issuer must be 'project' or 'resource'")
@@ -116,6 +134,16 @@ def load_plan(path: str | Path) -> Plan:
             if name not in conns:
                 raise ConfigError(f"resource {rid!r} links unknown connection {name!r}")
         tools = tuple(r.get("tools") or GATEWAY_TOOLS)
+        raw_scopes = r.get("scopes") or ()
+        defined = {str(k): str(v or k) for k, v in raw_scopes.items()} if isinstance(raw_scopes, dict) else {}
+        access = []
+        for i, a in enumerate(r.get("access") or ()):
+            rule = AccessRule(scopes=tuple(a.get("scopes") or ()), roles=tuple(a.get("roles") or ()))
+            unknown = [sc for sc in rule.scopes if sc not in defined]
+            if not rule.scopes or unknown:
+                raise ConfigError(f"resource {rid!r} access rule {i + 1}: scopes must be listed under 'scopes' "
+                                  f"(unknown: {unknown or 'none given'})")
+            access.append(rule)
         specs.append(ResourceSpec(
             id=str(rid),
             url=str(r["url"]),
@@ -123,7 +151,9 @@ def load_plan(path: str | Path) -> Plan:
             description=str(r.get("description", "")),
             tools=tools,
             connections=linked,
-            extra_scopes=tuple(r.get("scopes") or ()),
+            extra_scopes=tuple(raw_scopes),
+            scopes=defined,
+            access=tuple(access),
             allowed_users=tuple(r.get("allowed_users") or ()),
             timeout=r.get("timeout"),
             request_connection_scopes=bool(r.get("request_connection_scopes", True)),
@@ -152,6 +182,10 @@ def resource_body(spec: ResourceSpec, conns: dict[str, Connection], existing: di
         body.pop(k, None)
     scopes = dict(body.get("scopes") or {})
     scopes["connectionsScopes"] = connections_scopes(spec, conns)
+    if spec.scopes:
+        scopes["permissionsScopes"] = [
+            {"name": n, "description": d, "optional": True} for n, d in spec.scopes.items()
+        ]
     body.update({
         "name": spec.title,
         "description": spec.description,
@@ -198,8 +232,9 @@ def registry_service(spec: ResourceSpec, om: OmnigentSettings, auth_base: str, s
 
 
 def callback_urls(plan: Plan) -> list[str]:
+    """Redirect URIs the agentic client needs: one per MCP registry service."""
     base = plan.omnigent.public_url
-    return [f"{base}/auth/callback", *(f"{base}/v1/connections/mcp-{r.id}/callback" for r in plan.resources)]
+    return [f"{base}/v1/connections/mcp-{r.id}/callback" for r in plan.resources]
 
 
 def agentic_client_body(plan: Plan, project_id: str, auth_base: str) -> dict:
@@ -244,6 +279,35 @@ async def ensure_agentic_client(plan: Plan, client: DescopeClient, project_id: s
         plan.actions.append(f"wrote the agentic client secret to {om.secret_file} (mode 0600)")
     loaded = await client.load_agentic_client(created["id"])
     plan.omnigent = replace(om, client_id=loaded.get("clientId") or "")
+
+
+async def ensure_sign_in_app(plan: Plan, client: DescopeClient, project_id: str, auth_base: str, apply: bool) -> None:
+    """Find or create the Federated App (OIDC) employees use to sign in to Omnigent; fills plan.sign_in."""
+    om = plan.omnigent
+    existing = [a for a in await client.list_federated_apps()
+                if a.get("name") == om.sign_in_app_name and a.get("appType") == "oidc"]
+    if existing:
+        app_id = existing[0]["id"]
+        plan.actions.append(f"use existing Federated App {om.sign_in_app_name!r} ({app_id}) for sign-in")
+    else:
+        plan.actions.append(f"create Federated App {om.sign_in_app_name!r} (OIDC) for employee sign-in")
+        if not apply:
+            return
+        created = await client.create_oidc_federated_app({
+            "name": om.sign_in_app_name,
+            "description": "Employee sign-in to Omnigent",
+            "loginPageUrl": f"{auth_base}/login/{project_id}?flow=sign-up-or-in",
+            "enabled": True,
+            "clientType": "confidential",
+        })
+        app_id = created["id"]
+        secret = await client.federated_app_secret(app_id)
+        if secret:
+            _write_secret(om.sign_in_secret_file, secret)
+            plan.actions.append(f"wrote the sign-in app secret to {om.sign_in_secret_file} (mode 0600)")
+    loaded = await client.load_federated_app(app_id)
+    oidc = loaded.get("oidcSettings") or {}
+    plan.sign_in = {"client_id": str(oidc.get("clientId") or ""), "issuer": str(oidc.get("issuer") or "")}
 
 
 def render_registry(plan: Plan, auth_base: str) -> str:
@@ -308,9 +372,63 @@ async def provision(plan: Plan, client: DescopeClient, apply: bool) -> list[dict
         body = resource_body(spec, plan.connections, current)
         verb = "update" if current else "create"
         plan.actions.append(f"{verb} Descope MCP Resource {spec.title!r} ({spec.url}) "
-                            f"with scopes {[s['name'] for s in body['scopes']['connectionsScopes']]}")
+                            f"with scopes {[s['name'] for k in ('permissionsScopes', 'connectionsScopes') for s in body['scopes'].get(k) or []]}")
         if not apply:
             results.append(body)
+            plan.actions.extend(f"create or update access rule {access_rule_name(spec, i)!r}: "
+                                f"{' or '.join(r.roles) or 'everyone else'} -> {', '.join(r.scopes)}"
+                                for i, r in enumerate(spec.access))
             continue
-        results.append(await (client.update_resource(body) if current else client.create_resource(body)))
+        saved = await (client.update_resource(body) if current else client.create_resource(body))
+        results.append(saved)
+        if spec.access:
+            await ensure_access_rules(plan, client, spec, saved.get("id") or (current or {}).get("id"))
     return results
+
+
+def access_rule_name(spec: ResourceSpec, index: int) -> str:
+    return f"{spec.title} #{index + 1} (omnigent-descope {spec.id})"
+
+
+def policy_rule_body(spec: ResourceSpec, resource_id: str, rule: AccessRule, index: int,
+                     role_ids: dict[str, str]) -> dict:
+    """A Descope "user access" permit rule: matching users' agents get at most rule.scopes."""
+    who = " or ".join(rule.roles) if rule.roles else "everyone else"
+    body: dict[str, Any] = {
+        "name": access_rule_name(spec, index),
+        "description": f"{who}: {', '.join(rule.scopes)}",
+        "enabled": True,
+        "ruleFamily": "resource_access",
+        "actionKinds": ["user_access"],
+        "effect": "permit",
+        "principalType": "any",
+        "resourceTargets": [{"type": "mcp", "ids": [resource_id]}],
+        "grants": [{"scopes": list(rule.scopes)}],
+        "conditions": [],
+    }
+    if rule.roles:
+        body["conditions"] = [{"key": "user.roles", "operator": "in", "value": [role_ids[r] for r in rule.roles]}]
+    return body
+
+
+async def ensure_access_rules(plan: Plan, client: DescopeClient, spec: ResourceSpec, resource_id: str | None) -> None:
+    """Create the roles and policy rules behind spec.access (in order, so the first match wins)."""
+    if not resource_id:
+        raise ConfigError(f"Descope did not return an id for Resource {spec.title!r}")
+    roles = {r["name"]: r["id"] for r in await client.list_roles()}
+    for name in dict.fromkeys(r for rule in spec.access for r in rule.roles):
+        if name not in roles:
+            await client.create_role(name, f"Created by omnigent-descope for {spec.title}")
+            plan.actions.append(f"create role {name!r}")
+    if any(r not in roles for rule in spec.access for r in rule.roles):
+        roles = {r["name"]: r["id"] for r in await client.list_roles()}
+    existing = {r.get("name"): r for r in await client.search_policy_rules()}
+    for i, rule in enumerate(spec.access):
+        body = policy_rule_body(spec, resource_id, rule, i, roles)
+        current = existing.get(body["name"])
+        if current:
+            body.update(id=current["id"], version=current.get("version"))
+            await client.update_policy_rule(body)
+        else:
+            await client.create_policy_rule(body)
+        plan.actions.append(f"{'update' if current else 'create'} access rule {body['name']!r}: {body['description']}")

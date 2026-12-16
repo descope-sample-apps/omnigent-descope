@@ -18,7 +18,7 @@ class ConfigError(ValueError):
 class Connection:
     """One third-party API the gateway can call on the user's (or tenant's) behalf.
 
-    `app_id` is the Descope Outbound App ID; Descope holds the OAuth tokens.
+    `app_id` is the Descope Connection ID; Descope holds the OAuth tokens.
     """
 
     name: str
